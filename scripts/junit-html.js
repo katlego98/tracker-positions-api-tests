@@ -80,7 +80,9 @@ function readTests(file) {
       };
     });
     const systemErr = suite.children.filter((c) => c.name === 'system-err').map((c) => c.text.trim()).filter(Boolean).join('\n');
-    const failed = systemErr || steps.some((s) => s.status === 'failed');
+    // Newman writes <system-err> for request and script errors and counts them in errors="N"; other output is just a log.
+    const errored = Number(suite.attrs.errors) > 0 || Number(suite.attrs.failures) > 0;
+    const failed = steps.some((s) => s.status === 'failed') || (systemErr && errored);
     const skipped = steps.length > 0 && steps.every((s) => s.status === 'skipped');
     return {
       group,

@@ -202,7 +202,7 @@ pre .details { color: var(--muted); }
             return h('div', null, h('div', { 'class': 'error-title' }, s.name),
               h('pre', null, s.error.message, details ? h('span', { 'class': 'details' }, '\n\n' + details) : null));
           }),
-          t.systemErr ? h('div', null, h('div', { 'class': 'error-title' }, 'Request error'), h('pre', null, t.systemErr)) : null)) : null,
+          t.systemErr ? h('div', null, h('div', { 'class': 'error-title' }, 'Error output'), h('pre', null, t.systemErr)) : null)) : null,
       h('div', { 'class': 'box' }, h('div', { 'class': 'box-header' }, 'Assertions', h('span', { 'class': 'box-count' }, t.steps.length)),
         t.steps.length ? t.steps.map(function (s) { return h('div', { 'class': 'step' }, svg(s.status), h('span', null, s.name)); })
           : h('div', { 'class': 'step' }, 'No assertions were recorded for this request.'))
