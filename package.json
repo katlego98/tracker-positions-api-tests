@@ -9,7 +9,8 @@
     "db:cleanup": "node scripts/db.js cleanup",
     "api:start": "node scripts/start-api.js",
     "test": "node scripts/run-tests.js",
-    "test:boundaries": "node scripts/run-tests.js --boundaries-only"
+    "test:boundaries": "node scripts/run-tests.js --boundaries-only",
+    "report": "node scripts/junit-html.js"
   },
   "engines": {
     "node": ">=18"

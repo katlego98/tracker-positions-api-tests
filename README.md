@@ -19,8 +19,9 @@ and trade-offs are in [SOLUTION.md](SOLUTION.md).
 | `db/schema.sql` | Idempotent schema (`Devices`, `Positions`) |
 | `db/seed.sql` | Deterministic seed data used by the OData assertions |
 | `db/cleanup.sql` | Removes seed rows and every row created by the tests |
-| `scripts/run-tests.js` | Runner: cleanup → seed → Newman (main suite, then boundary cases) → cleanup (always), returns a non-zero exit code on failure |
+| `scripts/run-tests.js` | Runner: cleanup → seed → Newman (main suite, then boundary cases) → HTML report → cleanup (always), returns a non-zero exit code on failure |
 | `scripts/junit-iterations.js` | JUnit writer for the boundary pass (Newman's built-in reporter keeps only the last iteration) |
+| `scripts/junit-html.js` | Builds `reports/index.html` from the JUnit files (`npm run report`); layout in `junit-html.template.html` |
 | `scripts/db.js` | Runs the SQL scripts (`npm run db:schema / db:seed / db:cleanup`) |
 | `api/Tracker.Positions.Api` | The API under test (.NET 8, EF Core, ASP.NET Core OData) |
 | `azure-pipelines.yml` | Azure DevOps pipeline (Microsoft-hosted `ubuntu-latest`) |
@@ -47,9 +48,24 @@ npm test                          # terminal 2: seed → Newman (2 passes) → c
 
 `npm test` exits with code `0` only if every assertion passes. Reports are written to `reports/`:
 
+- `reports/index.html`: **the main HTML report**, built from the JUnit results of both passes and laid out like the Playwright HTML report (see below)
 - `reports/junit.xml` and `reports/junit-boundaries.xml`: JUnit XML (machine-readable); the second has one test suite per request per case
-- `reports/report.html` and `reports/report-boundaries.html`: HTML reports from htmlextra (human-readable; the API key is excluded)
+- `reports/report.html` and `reports/report-boundaries.html`: htmlextra reports with the full request and response of every call, for debugging (the API key is excluded)
 - The console shows the Newman CLI output.
+
+### HTML report (`reports/index.html`)
+
+One self-contained file, so it opens straight from the folder or from a downloaded pipeline artifact. It reads the same
+`junit*.xml` that Azure DevOps and GitHub Actions publish, so all three show the same results.
+
+- Filter chips (**All / Passed / Failed / Skipped**) with counts, and a search box. The search matches folder, request,
+  case and assertion names; `s:failed`, `s:passed` and `s:skipped` filter by status and combine with text, e.g. `s:failed latitude`.
+- One row per request, grouped by Postman folder, with its duration. Boundary cases show the case name, e.g. `latitude max 90 › POST position from data row`.
+- Click a row for its assertions and the error of each failed one; **Previous / Next** step through the filtered list.
+- Filters and the open test are kept in the URL (`index.html#?q=s:failed&testId=12`), so a link points at a specific failure.
+
+`npm run report` rebuilds it from the `junit*.xml` files in `reports/`, or from the files you pass:
+`npm run report -- path/to/junit.xml`.
 
 You can re-run `npm test` as often as you like. Each run removes leftover test data first
 and cleans up afterwards, even when tests fail.
@@ -101,7 +117,7 @@ only the database schema and a running API. Each case POSTs a position and then 
 npm run test:boundaries
 ```
 
-Reports: `reports/junit-boundaries.xml` and `reports/report-boundaries.html`.
+Reports: `reports/index.html` (boundary cases only), `reports/junit-boundaries.xml` and `reports/report-boundaries.html`.
 
 **Newman CLI.** Use this to run with your own options or a different data file. It does not clean up, so run
 `npm run db:cleanup` afterwards (before re-running, too, or the same ids return 409).
@@ -195,8 +211,8 @@ same rows for assertions. Update both together. Tests derive expected ids, order
 2. Checks that the required secrets are set.
 3. Starts SQL Server in a container (`docker compose up --wait`) and applies the schema.
 4. Builds and starts the API, then waits for `/health`.
-5. Runs `npm test`: seed → Newman (main suite, then the boundary pass) with `cli`, JUnit and `htmlextra` reporters → cleanup.
-6. Publishes `junit*.xml` with `PublishTestResults@2`, and the HTML report and API log as a pipeline artifact.
+5. Runs `npm test`: seed → Newman (main suite, then the boundary pass) with `cli`, JUnit and `htmlextra` reporters → HTML report from the JUnit files → cleanup.
+6. Publishes `junit*.xml` with `PublishTestResults@2`, and the `reports/` folder (`index.html`, htmlextra reports, API log) as a pipeline artifact.
 
 Steps 5 and 6 fail the pipeline when any test fails.
 
@@ -216,6 +232,6 @@ without an Azure DevOps organisation.
 - **No secrets needed:** SQL Server and the API only exist inside the job, so the job generates a throwaway API key
   and SA password. To use your own, add `API_KEY` and `MSSQL_SA_PASSWORD` as repository secrets.
 - **Results:** the run's summary page shows a "Newman JUnit results" table and an annotation for each failed test from `junit*.xml`.
-  The HTML reports and the API log are uploaded as the `api-test-reports-<attempt>` artifact.
+  The `reports/` folder (`index.html`, htmlextra reports, API log) is uploaded as the `api-test-reports-<attempt>` artifact.
 - Differences from Azure: `actions/setup-*` replace `NodeTool`/`UseDotNet`, `mikepenz/action-junit-report`
   replaces `PublishTestResults@2`, and there is no option to test a deployed environment.

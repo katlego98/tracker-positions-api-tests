@@ -5,12 +5,14 @@
 ```mermaid
 flowchart LR
     subgraph Runner["npm test (scripts/run-tests.js)"]
-        A[cleanup.sql] --> B[seed.sql] --> C[Newman: Postman collection] --> D[cleanup.sql]
+        A[cleanup.sql] --> B[seed.sql] --> C[Newman: Postman collection] --> H[HTML report from JUnit] --> D[cleanup.sql]
     end
     C -- "HTTP + X-Api-Key" --> API[".NET 8 Positions API<br/>EF Core + ASP.NET Core OData"]
     A & B & D -- "mssql (Node)" --> SQL[(SQL Server<br/>TrackerPositions)]
     API --> SQL
     C --> R["reports/junit*.xml<br/>reports/report*.html"]
+    R --> H
+    H --> I["reports/index.html"]
 ```
 
 - **Test framework:** Postman collection run headlessly with Newman. Newman runs through its Node API from a small runner script, not the CLI.
@@ -81,6 +83,7 @@ The suite has 13 folders that run in order. Folder 03b runs separately, once per
 - Shared helpers (`check`, `seed`, `store`, `testIds`) are defined once in the collection-level test script, so a request's test script is usually 2–5 lines. They are a factory, `helpers(pm)`, because a `pm` object captured from the collection script cannot persist variable writes made from a request script.
 - Expected ids, order and counts are derived from one `seedPositions` collection variable that mirrors `db/seed.sql`, rather than hard-coded in each request. A change to the seed data means updating those two places only.
 - Field boundaries are data, not requests: a new case is one JSON object (`set` overrides, `omit` removals, expected status and error fields), so values keep their JSON types. The data-driven folder runs in its own Newman pass because `-d` repeats everything it runs once per row. Newman's built-in JUnit reporter keeps only the last iteration of a request, so `scripts/junit-iterations.js` writes the JUnit file for that pass.
+- The main HTML report (`reports/index.html`) is built by `scripts/junit-html.js` from the JUnit files, not from Newman's run data, so it shows exactly what Azure DevOps publishes. It follows the Playwright HTML report layout: status filter chips, search, requests grouped by folder, and a detail view with each assertion and its error. It is a single file with no dependencies; a small built-in reader parses the JUnit XML instead of an XML library. The htmlextra reports stay for request and response details.
 - The JSON schemas for a position, a collection and a problem response are stored once as collection variables and validated with `pm.response.to.have.jsonSchema`.
 - Response-time and content-type checks run for every request from a collection-level test script.
 - Auth is defined once at collection level (`apikey` → `X-Api-Key: {{apiKey}}`) and overridden only in the auth tests.

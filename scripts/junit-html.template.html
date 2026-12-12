@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} - Test report</title>
+<style>
+:root {
+  --bg: #ffffff; --fg: #1f2328; --muted: #656d76; --border: #d0d7de; --subtle: #f6f8fa; --hover: #f3f4f6;
+  --green: #1a7f37; --red: #cf222e; --gray: #8c959f; --accent: #0969da; --counter: rgba(175, 184, 193, 0.2);
+  --err-bg: #ffebe9; --err-border: rgba(255, 129, 130, 0.4); --err-fg: #82071e;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --border: #30363d; --subtle: #161b22; --hover: #1c2128;
+    --green: #3fb950; --red: #f85149; --gray: #6e7681; --accent: #4493f8; --counter: rgba(110, 118, 129, 0.4);
+    --err-bg: rgba(248, 81, 73, 0.1); --err-border: rgba(248, 81, 73, 0.4); --err-fg: #ffa198;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+svg { fill: currentColor; flex: none; }
+.container { max-width: 1024px; margin: 0 auto; padding: 16px 24px 48px; }
+.top { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.search { flex: 1 1 280px; display: flex; align-items: center; gap: 8px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); }
+.search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.3); }
+.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; }
+.chips { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.chip { display: flex; align-items: center; gap: 6px; padding: 5px 12px; color: var(--fg); border-left: 1px solid var(--border); white-space: nowrap; }
+.chip:first-child { border-left: 0; }
+.chip:hover { background: var(--hover); text-decoration: none; }
+.chip.selected { background: var(--subtle); font-weight: 600; }
+.counter { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 2em; background: var(--counter); font-size: 12px; font-weight: 500; line-height: 18px; text-align: center; }
+.meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; margin: 12px 2px; color: var(--muted); font-size: 12px; }
+.meta strong { color: var(--fg); font-weight: 600; }
+.box { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 12px; overflow: hidden; }
+.box > summary, .box > .box-header { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: var(--subtle); font-weight: 600; list-style: none; cursor: pointer; user-select: none; }
+.box > .box-header { cursor: default; }
+.box > summary::-webkit-details-marker { display: none; }
+.chevron { color: var(--muted); transition: transform 0.1s; }
+.box[open] > summary .chevron { transform: rotate(90deg); }
+.box-count { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+.test-row { display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); color: inherit; }
+.test-row:hover { background: var(--hover); text-decoration: none; }
+.test-main { min-width: 0; }
+.test-title { word-break: break-word; }
+.test-sub { color: var(--muted); font-size: 12px; }
+.test-duration { margin-left: auto; padding-left: 12px; color: var(--muted); font-size: 12px; white-space: nowrap; line-height: 21px; }
+.case { color: var(--muted); }
+.icon { display: inline-flex; margin-top: 2px; }
+.icon.passed { color: var(--green); }
+.icon.failed { color: var(--red); }
+.icon.skipped { color: var(--gray); }
+.nav { display: flex; justify-content: space-between; margin: 16px 0 8px; font-size: 13px; }
+.nav span a { margin-left: 16px; }
+.nav .disabled { margin-left: 16px; color: var(--muted); }
+h1 { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 4px; font-size: 20px; font-weight: 600; word-break: break-word; }
+h1 .icon { margin-top: 5px; }
+.detail-sub { margin-bottom: 16px; color: var(--muted); font-size: 13px; }
+.step { display: flex; align-items: flex-start; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--border); }
+.box > summary + .step, .box > .box-header + .step { border-top: 1px solid var(--border); }
+.errors { padding: 12px; display: grid; gap: 12px; }
+.error-title { margin-bottom: 4px; font-weight: 600; }
+pre { margin: 0; padding: 12px 16px; border: 1px solid var(--err-border); border-radius: 6px; background: var(--err-bg); color: var(--err-fg); font: 12px/1.5 ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+pre .details { color: var(--muted); }
+.empty { padding: 48px; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="top">
+    <label class="search">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>
+      <input id="search" type="search" placeholder="Search (s:failed, s:passed, s:skipped or text)" spellcheck="false" autocomplete="off" aria-label="Search tests">
+    </label>
+    <nav class="chips" id="chips" aria-label="Filter by status"></nav>
+  </div>
+  <div class="meta" id="meta"></div>
+  <main id="view"></main>
+</div>
+<script id="report-data" type="application/json">{{data}}</script>
+<script>
+(function () {
+  'use strict';
+  var report = JSON.parse(document.getElementById('report-data').textContent);
+  var tests = report.tests;
+  var stats = report.stats;
+  var ICONS = {
+    passed: '<path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/>',
+    failed: '<path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/>',
+    skipped: '<path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 0 0 10.535 5.096L2.904 3.965A6.473 6.473 0 0 0 1.5 8Zm6.5-6.5a6.473 6.473 0 0 0-4.035 1.404l9.131 9.131A6.5 6.5 0 0 0 8 1.5Z"/>',
+    chevron: '<path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/>'
+  };
+  var FILTERS = [['All', '', stats.tests], ['Passed', 's:passed', stats.passed], ['Failed', 's:failed', stats.failed], ['Skipped', 's:skipped', stats.skipped]];
+
+  // Builds DOM nodes; strings become text nodes, so test names are never parsed as HTML.
+  function h(tag, attrs) {
+    var el = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) { if (attrs[k] != null) el.setAttribute(k, attrs[k]); });
+    for (var i = 2; i < arguments.length; i++) append(el, arguments[i]);
+    return el;
+  }
+  function append(el, child) {
+    if (child == null || child === false) return;
+    if (Array.isArray(child)) child.forEach(function (c) { append(el, c); });
+    else el.appendChild(typeof child === 'object' ? child : document.createTextNode(String(child)));
+  }
+  function svg(name, cls) {
+    var span = h('span', { 'class': cls || ('icon ' + name), 'aria-label': name });
+    span.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">' + ICONS[name] + '</svg>';
+    return span;
+  }
+  function duration(ms) {
+    if (ms < 1000) return ms + 'ms';
+    if (ms < 60000) return (ms / 1000).toFixed(1) + 's';
+    return (ms / 60000).toFixed(1) + 'm';
+  }
+  function titleOf(t) { return t.caseName ? [h('span', { 'class': 'case' }, t.caseName + ' \u203a '), t.title] : t.title; }
+  function subOf(t) {
+    return [t.group, t.iteration ? 'iteration ' + t.iteration : null, t.steps.length + (t.steps.length === 1 ? ' assertion' : ' assertions')]
+      .filter(Boolean).join(' \u00b7 ');
+  }
+
+  function state() {
+    var params = new URLSearchParams(location.hash.replace(/^#\??/, ''));
+    return { q: params.get('q') || '', testId: Number(params.get('testId')) || null };
+  }
+  function href(q, testId) {
+    var params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (testId) params.set('testId', testId);
+    var s = params.toString();
+    return s ? '#?' + s : '#';
+  }
+  function matches(t, q) {
+    var text = [t.group, t.caseName, t.title, t.file].concat(t.steps.map(function (s) { return s.name; })).join(' ').toLowerCase();
+    return q.toLowerCase().split(/\s+/).filter(Boolean).every(function (token) {
+      if (token.indexOf('s:') === 0) return t.status === token.slice(2);
+      return text.indexOf(token) >= 0;
+    });
+  }
+
+  function renderHeader(q) {
+    var search = document.getElementById('search');
+    if (document.activeElement !== search) search.value = q;
+    var chips = document.getElementById('chips');
+    chips.replaceChildren.apply(chips, FILTERS.map(function (f) {
+      return h('a', { 'class': 'chip' + (q.trim() === f[1] ? ' selected' : ''), href: href(f[1]) },
+        f[0] === 'All' ? null : svg(f[1].slice(2)), f[0], h('span', { 'class': 'counter' }, f[2]));
+    }));
+    var meta = document.getElementById('meta');
+    var total = tests.reduce(function (n, t) { return n + t.duration; }, 0);
+    meta.replaceChildren(
+      h('span', null, h('strong', null, report.title), ' \u00b7 ', report.files.join(', ')),
+      h('span', null, new Date(report.startedAt).toLocaleString(), ' \u00b7 ',
+        stats.assertions + ' assertions (' + stats.failedAssertions + ' failed) \u00b7 Total request time: ' + duration(total)));
+  }
+
+  function renderList(q) {
+    var shown = tests.filter(function (t) { return matches(t, q); });
+    if (!shown.length) return h('div', { 'class': 'empty' }, 'No tests match \u201c' + q + '\u201d.');
+    var groups = [];
+    shown.forEach(function (t) {
+      var g = groups[groups.length - 1];
+      if (!g || g.name !== t.group) groups.push(g = { name: t.group, tests: [] });
+      g.tests.push(t);
+    });
+    return groups.map(function (g) {
+      var failed = g.tests.filter(function (t) { return t.status === 'failed'; }).length;
+      return h('details', { 'class': 'box', open: '' },
+        h('summary', null, svg('chevron', 'chevron'), g.name,
+          h('span', { 'class': 'box-count' }, g.tests.length + (g.tests.length === 1 ? ' test' : ' tests') + (failed ? ', ' + failed + ' failed' : ''))),
+        g.tests.map(function (t) {
+          return h('a', { 'class': 'test-row', href: href(q, t.id) }, svg(t.status),
+            h('div', { 'class': 'test-main' }, h('div', { 'class': 'test-title' }, titleOf(t)), h('div', { 'class': 'test-sub' }, subOf(t))),
+            h('span', { 'class': 'test-duration' }, duration(t.duration)));
+        }));
+    });
+  }
+
+  function renderTest(t, q) {
+    if (!t) return h('div', { 'class': 'empty' }, 'Test not found. ', h('a', { href: href(q) }, 'Back to all tests'));
+    var shown = tests.filter(function (x) { return matches(x, q); });
+    var i = shown.indexOf(t);
+    var prev = i > 0 ? shown[i - 1] : null;
+    var next = i >= 0 && i < shown.length - 1 ? shown[i + 1] : null;
+    var errors = t.steps.filter(function (s) { return s.error; });
+    return [
+      h('div', { 'class': 'nav' }, h('a', { href: href(q) }, '\u2190 All tests'),
+        h('span', null,
+          prev ? h('a', { href: href(q, prev.id) }, '\u2039 Previous') : h('span', { 'class': 'disabled' }, '\u2039 Previous'),
+          next ? h('a', { href: href(q, next.id) }, 'Next \u203a') : h('span', { 'class': 'disabled' }, 'Next \u203a'))),
+      h('h1', null, svg(t.status), h('span', null, titleOf(t))),
+      h('div', { 'class': 'detail-sub' }, [subOf(t), t.file, duration(t.duration)].join(' \u00b7 ')),
+      errors.length || t.systemErr ? h('div', { 'class': 'box' }, h('div', { 'class': 'box-header' }, 'Errors'),
+        h('div', { 'class': 'errors' },
+          errors.map(function (s) {
+            var details = s.error.details && s.error.details.indexOf(s.error.message) !== 0 ? s.error.details : '';
+            return h('div', null, h('div', { 'class': 'error-title' }, s.name),
+              h('pre', null, s.error.message, details ? h('span', { 'class': 'details' }, '\n\n' + details) : null));
+          }),
+          t.systemErr ? h('div', null, h('div', { 'class': 'error-title' }, 'Request error'), h('pre', null, t.systemErr)) : null)) : null,
+      h('div', { 'class': 'box' }, h('div', { 'class': 'box-header' }, 'Assertions', h('span', { 'class': 'box-count' }, t.steps.length)),
+        t.steps.length ? t.steps.map(function (s) { return h('div', { 'class': 'step' }, svg(s.status), h('span', null, s.name)); })
+          : h('div', { 'class': 'step' }, 'No assertions were recorded for this request.'))
+    ];
+  }
+
+  function render() {
+    var s = state();
+    renderHeader(s.q);
+    var view = document.getElementById('view');
+    view.replaceChildren();
+    append(view, s.testId ? renderTest(tests.find(function (t) { return t.id === s.testId; }), s.q) : renderList(s.q));
+    if (s.testId) window.scrollTo(0, 0);
+  }
+
+  document.getElementById('search').addEventListener('input', function (e) {
+    history.replaceState(null, '', href(e.target.value) === '#' ? location.pathname + location.search : href(e.target.value));
+    render();
+  });
+  window.addEventListener('hashchange', render);
+  render();
+})();
+</script>
+</body>
+</html>
