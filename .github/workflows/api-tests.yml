@@ -15,7 +15,6 @@ on:
 
 permissions:
   contents: read
-  checks: write
 
 jobs:
   api_tests:
@@ -87,6 +86,7 @@ jobs:
         with:
           report_paths: reports/junit*.xml
           check_name: Newman JUnit results
+          annotate_only: true
           detailed_summary: true
           include_passed: false
 

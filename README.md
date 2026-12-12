@@ -215,7 +215,7 @@ without an Azure DevOps organisation.
 
 - **No secrets needed:** SQL Server and the API only exist inside the job, so the job generates a throwaway API key
   and SA password. To use your own, add `API_KEY` and `MSSQL_SA_PASSWORD` as repository secrets.
-- **Results:** the run's summary and the "Newman JUnit results" check list failed tests from `junit*.xml`.
+- **Results:** the run's summary page shows a "Newman JUnit results" table and an annotation for each failed test from `junit*.xml`.
   The HTML reports and the API log are uploaded as the `api-test-reports-<attempt>` artifact.
 - Differences from Azure: `actions/setup-*` replace `NodeTool`/`UseDotNet`, `mikepenz/action-junit-report`
   replaces `PublishTestResults@2`, and there is no option to test a deployed environment.
