@@ -123,10 +123,8 @@ The suite has 13 folders that run in order. Folder 03b runs separately, once per
 
 ## Use of AI
 
-<!-- Personalise this section before submitting: describe your own review in your words. -->
-
-I used AI (Devin, by Cognition) as a pair programmer for the test automation framework. I agreed the plan with it first:
-the tech stack, the test structure and the data-isolation strategy. Then I reviewed every change and ran the suite locally
+I used an AI (Devin, by Cognition) as a pair programmer for the test automation framework. I agreed the plan with it first:
+the tech stack given, the test structure and the data-isolation strategy. Then I reviewed every change and ran the suite locally
 against SQL Server in Docker.
 
 No API was provided, so I also used it to scaffold the small .NET API the suite runs against. That API is only the test
