@@ -2,8 +2,7 @@
 -- Seed rows are tagged with TestRunId; rows created through the API by tests
 -- use the id/deviceId prefixes 'seed-', 'D-SEED-', 'T-' and 'D-T-'.
 -- Running this when nothing exists is a no-op, so tests can be re-run safely.
-USE TrackerPositions;
-GO
+-- Runs against the database named in the connection string (no USE), so it also works for deployed catalogs.
 SET NOCOUNT ON;
 
 DELETE FROM dbo.Positions

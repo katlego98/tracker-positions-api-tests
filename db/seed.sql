@@ -1,7 +1,6 @@
 -- Deterministic seed data used by the OData tests.
 -- Expects sqlcmd/runner variable $(TestRunId) to tag rows for cleanup.
-USE TrackerPositions;
-GO
+-- Runs against the database named in the connection string (no USE).
 SET NOCOUNT ON;
 
 INSERT INTO dbo.Devices (DeviceId, Name, TestRunId) VALUES
