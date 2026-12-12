@@ -1,0 +1,22 @@
+{
+  "name": "tracker-positions-api-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Postman/Newman API test suite for the Tracker Positions API with SQL Server test data management",
+  "scripts": {
+    "db:schema": "node scripts/db.js schema",
+    "db:seed": "node scripts/db.js seed",
+    "db:cleanup": "node scripts/db.js cleanup",
+    "api:start": "node scripts/start-api.js",
+    "test": "node scripts/run-tests.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "dotenv": "16.6.1",
+    "mssql": "11.0.3",
+    "newman": "6.2.3",
+    "newman-reporter-htmlextra": "1.23.1"
+  }
+}

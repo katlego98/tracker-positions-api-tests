@@ -1,0 +1,107 @@
+# Tracker Positions API – Automated API Tests
+
+Automated API test suite for the Tracker telematics **Positions API**, built with
+**Postman + Newman**, **Microsoft SQL Server** for test data management, and an
+**Azure DevOps YAML** pipeline.
+
+The repository also contains a small **.NET 8 minimal API** (`api/`) that implements the
+contract (including OData `$filter`, `$orderby`, `$top`, `$count`) on top of SQL Server,
+so the suite runs locally without depending on an external service. Design decisions
+and trade-offs are in [SOLUTION.md](SOLUTION.md).
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `postman/TrackerPositions.postman_collection.json` | The test suite: 87 requests and about 440 assertions in 12 folders |
+| `postman/local.postman_environment.json` | Environment template (`baseUrl`, `apiKey`, `runId`) with no secrets |
+| `db/schema.sql` | Idempotent schema (`Devices`, `Positions`) |
+| `db/seed.sql` | Deterministic seed data used by the OData assertions |
+| `db/cleanup.sql` | Removes seed rows and every row created by the tests |
+| `scripts/run-tests.js` | Runner: cleanup → seed → Newman → cleanup (always), returns a non-zero exit code on failure |
+| `scripts/db.js` | Runs the SQL scripts (`npm run db:schema / db:seed / db:cleanup`) |
+| `api/Tracker.Positions.Api` | The API under test (.NET 8, EF Core, ASP.NET Core OData) |
+| `azure-pipelines.yml` | Azure DevOps pipeline (Microsoft-hosted `ubuntu-latest`) |
+| `docker-compose.yml` | Local SQL Server 2022 |
+
+## Prerequisites
+
+- Docker (for SQL Server), or an existing SQL Server / LocalDB instance
+- Node.js 18+ (20 recommended)
+- .NET 8 SDK (only needed to run the bundled API)
+
+## Run locally
+
+```bash
+cp .env.example .env              # adjust values if needed; .env is git-ignored
+npm ci
+docker compose up -d --wait       # SQL Server 2022 on localhost:1433
+npm run db:schema                 # create database + tables (idempotent)
+
+npm run api:start                 # terminal 1: API on http://localhost:5080
+npm test                          # terminal 2: seed → Newman → cleanup
+```
+
+`npm test` exits with code `0` only if every assertion passes. Reports are written to `reports/`:
+
+- `reports/junit.xml`: JUnit XML (machine-readable)
+- `reports/report.html`: HTML report from htmlextra (human-readable; the API key is excluded)
+- The console shows the Newman CLI output.
+
+You can re-run `npm test` as often as you like. Each run removes leftover test data first
+and cleans up afterwards, even when tests fail.
+
+### Configuration
+
+All configuration comes from environment variables. A `.env` file is just a local convenience.
+
+| Variable | Used by | Example |
+|---|---|---|
+| `BASE_URL` | tests | `http://localhost:5080` |
+| `API_KEY` | tests + API | `local-dev-key` |
+| `DB_CONNECTION` | tests + API | `Server=localhost,1433;Database=TrackerPositions;User Id=sa;Password=...;TrustServerCertificate=True` |
+| `MSSQL_SA_PASSWORD` | docker compose | `Your_strong_Passw0rd!` |
+| `REPORTS_DIR` | runner (optional) | `reports` |
+| `TEST_RUN_ID` | runner (optional) | defaults to a timestamp-based id |
+
+To test another deployment that follows the contract, point `BASE_URL`, `API_KEY` and
+`DB_CONNECTION` at it and run `npm test`.
+
+### Database helpers
+
+```bash
+npm run db:schema    # create/upgrade schema
+npm run db:seed      # insert seed data (tagged with a TestRunId)
+npm run db:cleanup   # delete all seed/test data and print what remains (should be 0)
+```
+
+The scripts use sqlcmd-compatible syntax (`GO`, `$(TestRunId)`), so they also work directly:
+`sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -i db/seed.sql -v TestRunId=manual`.
+
+### Running in the Postman app
+
+1. Import the collection and `postman/local.postman_environment.json`.
+2. Set `apiKey` in the environment.
+3. Run `npm run db:seed` so the seed data the OData tests expect exists.
+4. Run the collection with the Collection Runner. If `runId` is empty, a collection pre-request script generates one.
+5. Run `npm run db:cleanup` when you are done.
+
+## Azure DevOps pipeline
+
+`azure-pipelines.yml` runs on a Microsoft-hosted `ubuntu-latest` agent:
+
+1. Installs Node 20 and the .NET 8 SDK, then runs `npm ci` (Newman and its reporters).
+2. Checks that the required secrets are set.
+3. Starts SQL Server in a container (`docker compose up --wait`) and applies the schema.
+4. Builds and starts the API, then waits for `/health`.
+5. Runs `npm test`: seed → Newman with `cli`, `junit` and `htmlextra` reporters → cleanup.
+6. Publishes `junit.xml` with `PublishTestResults@2`, and the HTML report and API log as a pipeline artifact.
+
+Steps 5 and 6 fail the pipeline when any test fails.
+
+**Setup:** create a pipeline from this repo, then add these secret variables:
+`API_KEY` and `MSSQL_SA_PASSWORD`. To test an already deployed environment, also set `BASE_URL` and `DB_CONNECTION`,
+then queue the pipeline with **startLocalEnvironment** unchecked.
+
+> New Azure DevOps organisations must request the free Microsoft-hosted parallel job grant
+> (https://aka.ms/azpipelines-parallelism-request) before pipelines can run.
