@@ -54,7 +54,11 @@ function runNewman({ folder, iterationData, reportName, title }) {
       },
       (err, summary) => {
         if (err) return reject(err);
-        if (iterationData) writeIterationJunit(summary, path.join(reportsDir, `junit${reportName}.xml`));
+        try {
+          if (iterationData) writeIterationJunit(summary, path.join(reportsDir, `junit${reportName}.xml`));
+        } catch (writeErr) {
+          return reject(writeErr);
+        }
         return resolve(summary);
       },
     );
