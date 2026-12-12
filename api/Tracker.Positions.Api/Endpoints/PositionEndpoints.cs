@@ -80,6 +80,8 @@ public static class PositionEndpoints
                 }
             }
 
+            // Return what SQL Server stored (decimal scale and millisecond rounding), not the raw input.
+            await db.Entry(position).ReloadAsync();
             return Results.Created($"/positions/{Uri.EscapeDataString(position.Id)}", PositionDto.From(position));
         }
     }
