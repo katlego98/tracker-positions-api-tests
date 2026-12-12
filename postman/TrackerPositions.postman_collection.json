@@ -44,9 +44,13 @@
         "exec": [
           "// ---- Shared helpers ----------------------------------------------------------------",
           "// Each request's test script starts with:  const { check, seed, store, testIds } = helpers(pm);",
+          "// Optional: helpers(pm, { prefix: '[case] ' }) prefixes every assertion name.",
           "// pm is passed in so assertions and variable writes use that request's own sandbox.",
           "// seed: expectations derived from the seedPositions collection variable (mirror of db/seed.sql).",
-          "helpers = (pm) => {",
+          "helpers = (pm, { prefix = '' } = {}) => {",
+          "    // prefix labels every assertion, e.g. with the case name in data-driven runs.",
+          "    const test = (name, fn) => pm.test(prefix + name, fn);",
+          "",
           "    const seed = {",
           "        positions: JSON.parse(pm.collectionVariables.get('seedPositions')),",
           "        all: () => true,",
@@ -74,58 +78,58 @@
           "    const testIds = (...suffixes) => suffixes.map((s) => pm.variables.replaceIn('T-{{runId}}-' + s));",
           "",
           "    const check = {",
-          "        status: (code) => pm.test('Status code is ' + code, () => pm.response.to.have.status(code)),",
-          "        schema: (name) => pm.test('Body matches the ' + name + ' schema', () => {",
+          "        status: (code) => test('Status code is ' + code, () => pm.response.to.have.status(code)),",
+          "        schema: (name) => test('Body matches the ' + name + ' schema', () => {",
           "            pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get(name + 'Schema')));",
           "        }),",
           "        // Error responses: status code + RFC 7807 problem details.",
           "        problem(code) {",
           "            check.status(code);",
           "            check.schema('problem');",
-          "            pm.test('Problem status is ' + code, () => pm.expect(pm.response.json().status).to.eql(code));",
+          "            test('Problem status is ' + code, () => pm.expect(pm.response.json().status).to.eql(code));",
           "        },",
           "        validation(...fields) {",
           "            check.problem(400);",
-          "            pm.test('Validation errors reported for: ' + fields.join(', '), () => {",
+          "            test('Validation errors reported for: ' + fields.join(', '), () => {",
           "                const errors = pm.response.json().errors || {};",
           "                fields.forEach((f) => pm.expect(errors, 'errors.' + f).to.have.property(f));",
           "            });",
           "        },",
           "        odataError(pattern) {",
           "            check.problem(400);",
-          "            pm.test('Error explains the invalid query', () => pm.expect(pm.response.json().detail).to.match(pattern));",
+          "            test('Error explains the invalid query', () => pm.expect(pm.response.json().detail).to.match(pattern));",
           "        },",
           "        // Successful OData query responses.",
           "        collection() {",
           "            check.status(200);",
           "            check.schema('collection');",
           "        },",
-          "        ids: (expected) => pm.test('Returns exactly ids: ' + (expected.join(', ') || '(none)'), () => {",
+          "        ids: (expected) => test('Returns exactly ids: ' + (expected.join(', ') || '(none)'), () => {",
           "            pm.expect(pm.response.json().value.map((p) => p.id)).to.have.members(expected);",
           "        }),",
-          "        idsInOrder: (expected) => pm.test('Returns ids in order: ' + expected.join(', '), () => {",
+          "        idsInOrder: (expected) => test('Returns ids in order: ' + expected.join(', '), () => {",
           "            pm.expect(pm.response.json().value.map((p) => p.id)).to.eql(expected);",
           "        }),",
-          "        length: (n) => pm.test('Returns ' + n + ' item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(n)),",
-          "        count: (n) => pm.test('@odata.count is ' + n, () => pm.expect(pm.response.json()['@odata.count']).to.eql(n)),",
-          "        countMatchesLength: () => pm.test('@odata.count equals the number of items returned', () => {",
+          "        length: (n) => test('Returns ' + n + ' item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(n)),",
+          "        count: (n) => test('@odata.count is ' + n, () => pm.expect(pm.response.json()['@odata.count']).to.eql(n)),",
+          "        countMatchesLength: () => test('@odata.count equals the number of items returned', () => {",
           "            const body = pm.response.json();",
           "            pm.expect(body['@odata.count']).to.eql(body.value.length);",
           "        }),",
-          "        noCount: () => pm.test('@odata.count is not returned', () => pm.expect(pm.response.json()).to.not.have.property('@odata.count')),",
-          "        every: (description, predicate) => pm.test('Every item: ' + description, () => {",
+          "        noCount: () => test('@odata.count is not returned', () => pm.expect(pm.response.json()).to.not.have.property('@odata.count')),",
+          "        every: (description, predicate) => test('Every item: ' + description, () => {",
           "            pm.response.json().value.forEach((p) => pm.expect(predicate(p), p.id).to.be.true);",
           "        }),",
-          "        sorted: (direction) => pm.test('Items are sorted by occurredAt ' + direction, () => {",
+          "        sorted: (direction) => test('Items are sorted by occurredAt ' + direction, () => {",
           "            const times = pm.response.json().value.map((p) => Date.parse(p.occurredAt));",
           "            const sorted = [...times].sort((a, b) => (direction === 'desc' ? b - a : a - b));",
           "            pm.expect(times).to.eql(sorted);",
           "        }),",
           "        // Single positions.",
-          "        equals: (description, expected) => pm.test(description, () => pm.expect(pm.response.json()).to.eql(expected)),",
+          "        equals: (description, expected) => test(description, () => pm.expect(pm.response.json()).to.eql(expected)),",
           "        matchesSeed: (id) => check.equals('Values match seed row ' + id, seed.row(id)),",
           "        sentBody: () => JSON.parse(pm.variables.replaceIn(pm.request.body.raw)),",
-          "        echoesRequest: () => pm.test('Response echoes the submitted position', () => {",
+          "        echoesRequest: () => test('Response echoes the submitted position', () => {",
           "            const sent = check.sentBody();",
           "            const body = pm.response.json();",
           "            ['id', 'deviceId', 'latitude', 'longitude'].forEach((k) => pm.expect(body[k], k).to.eql(sent[k]));",
@@ -133,7 +137,7 @@
           "            pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
           "            pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
           "        }),",
-          "        location: () => pm.test('Location header points to the new resource', () => {",
+          "        location: () => test('Location header points to the new resource', () => {",
           "            pm.expect(pm.response.headers.get('Location')).to.eql('/positions/' + encodeURIComponent(pm.response.json().id));",
           "        }),",
           "    };",
@@ -705,564 +709,9 @@
       ]
     },
     {
-      "name": "03 POST /positions - negative & boundary",
-      "description": "Invalid payloads are rejected with 400 + per-field validation errors and are never persisted.",
+      "name": "03 POST /positions - negative",
+      "description": "Requests that cannot be expressed as data-driven cases: malformed JSON, wrong content type and duplicate ids. Field-level boundaries are in 03b.",
       "item": [
-        {
-          "name": "Latitude above 90 is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-neg-01\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": 90.0001,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('latitude');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Latitude below -90 is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-neg-02\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -90.0001,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('latitude');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Longitude above 180 is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-neg-03\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 180.0001,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('longitude');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Longitude below -180 is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-neg-04\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": -180.0001,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('longitude');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Latitude as a string is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-neg-05\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": \"-33.9249\",\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('latitude');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Missing id is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('id');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Missing deviceId is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-neg-07\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('deviceId');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Missing occurredAt is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-neg-08\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('occurredAt');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Non-ISO 8601 occurredAt is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-neg-09\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"15/01/2025 12:34:56\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('occurredAt');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Impossible calendar date is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-neg-10\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-02-30T10:00:00Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('occurredAt');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "occurredAt without a timezone offset is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-neg-11\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('occurredAt');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Negative speedKph is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-neg-12\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": -0.1,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('speedKph');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "headingDeg of 360 is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-neg-13\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 360\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('headingDeg');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "id longer than 50 characters is rejected",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id\": \"T-{{runId}}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('id');"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Empty object reports every required field",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/positions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.validation('id', 'deviceId', 'occurredAt', 'latitude', 'longitude');"
-                ]
-              }
-            }
-          ]
-        },
         {
           "name": "Malformed JSON is rejected",
           "request": {
@@ -1338,6 +787,35 @@
           ]
         },
         {
+          "name": "Request with the wrong content type was not persisted",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions/T-{{runId}}-neg-16",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "T-{{runId}}-neg-16"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.problem(404);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Duplicate id returns 409",
           "request": {
             "method": "POST",
@@ -1375,35 +853,6 @@
           ]
         },
         {
-          "name": "Rejected position was not persisted",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/positions/T-{{runId}}-neg-01",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "positions",
-                "T-{{runId}}-neg-01"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.problem(404);"
-                ]
-              }
-            }
-          ]
-        },
-        {
           "name": "Duplicate POST did not overwrite the original",
           "request": {
             "method": "GET",
@@ -1428,6 +877,142 @@
                   "const { check, seed, store, testIds } = helpers(pm);",
                   "check.status(200);",
                   "check.equals('Original values are unchanged', store.get('createdPosition'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03b POST /positions - boundaries (data-driven)",
+      "description": "Each case in postman/data/position-boundaries.json is one iteration: POST the case, then GET the same id (Newman -d / Collection Runner data file). Run this folder on its own with the data file; without a data row both requests are skipped.\n\nA case: { \"case\": name, \"set\": { field: value } (overrides on a valid default body), \"omit\": [fields to leave out], \"expectedStatus\": 201 | 400, \"errorFields\": [fields with validation errors] }.\nexpectedStatus 201: the response echoes the input and the GET returns the same position. expectedStatus 400: errorFields have validation errors and the GET returns 404.",
+      "item": [
+        {
+          "name": "POST position from data row",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{{positionBody}}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Builds the request body from the current data row: a valid default body, then row.set, minus row.omit.",
+                  "if (!pm.iterationData.has('case')) {",
+                  "    console.log('No data row: run this folder with postman/data/position-boundaries.json as the data file.');",
+                  "    pm.execution.skipRequest();",
+                  "} else {",
+                  "    pm.collectionVariables.unset('boundaryResult');",
+                  "    const row = pm.iterationData.toObject();",
+                  "    const body = {",
+                  "        id: 'T-{{runId}}-dd-' + pm.info.iteration,",
+                  "        deviceId: 'D-T-{{runId}}-DD',",
+                  "        occurredAt: '2025-01-15T12:34:56Z',",
+                  "        latitude: -33.9249,",
+                  "        longitude: 18.4241,",
+                  "        speedKph: 60.5,",
+                  "        headingDeg: 90,",
+                  "        ...row.set,",
+                  "    };",
+                  "    (row.omit || []).forEach((field) => delete body[field]);",
+                  "    Object.keys(body).forEach((field) => {",
+                  "        if (typeof body[field] === 'string') body[field] = pm.variables.replaceIn(body[field]);",
+                  "    });",
+                  "    pm.variables.set('positionBody', JSON.stringify(body));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const row = pm.iterationData.toObject();",
+                  "const { check, store } = helpers(pm, { prefix: '[' + row.case + '] ' });",
+                  "const sent = check.sentBody();",
+                  "const id = typeof sent.id === 'string' ? sent.id : '';",
+                  "if (row.expectedStatus === 201) {",
+                  "    check.status(201);",
+                  "    check.schema('position');",
+                  "    check.echoesRequest();",
+                  "    store.set('boundaryResult', { id, stored: pm.response.json() });",
+                  "} else {",
+                  "    const fields = row.errorFields || [];",
+                  "    if (fields.length) check.validation(...fields); else check.problem(row.expectedStatus);",
+                  "    store.set('boundaryResult', { id, stored: null });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET the position from the data row",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions/{{boundaryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "{{boundaryId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Reads back the id the POST used; skipped when there is no data row or the case sent no usable id.",
+                  "const result = JSON.parse(pm.collectionVariables.get('boundaryResult') || '{}');",
+                  "if (!pm.iterationData.has('case') || !result.id) {",
+                  "    pm.execution.skipRequest();",
+                  "} else {",
+                  "    pm.variables.set('boundaryId', encodeURIComponent(result.id));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const { check, store } = helpers(pm, { prefix: '[' + pm.iterationData.get('case') + '] ' });",
+                  "const { stored } = store.get('boundaryResult');",
+                  "if (stored) {",
+                  "    check.status(200);",
+                  "    check.equals('GET returns the stored position', stored);",
+                  "} else {",
+                  "    check.problem(404);",
+                  "}"
                 ]
               }
             }

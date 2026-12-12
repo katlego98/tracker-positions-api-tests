@@ -1,20 +1,24 @@
 'use strict';
-// Test runner: cleanup -> seed -> Newman -> cleanup (always).
+// Test runner: cleanup -> seed -> Newman (main suite, then data-driven boundaries) -> cleanup (always).
 // Exit code is non-zero when any assertion fails or the run errors, so CI fails the build.
 const fs = require('fs');
 const path = require('path');
 const newman = require('newman');
 const config = require('./config');
 const db = require('./db');
+const { writeIterationJunit } = require('./junit-iterations');
 
 const ROOT = path.join(__dirname, '..');
 const COLLECTION = path.join(ROOT, 'postman', 'TrackerPositions.postman_collection.json');
 const ENVIRONMENT = path.join(ROOT, 'postman', 'local.postman_environment.json');
+// The data-driven folder runs once per data case in its own pass; every other folder runs once in the main pass.
+const BOUNDARY_FOLDER = '03b POST /positions - boundaries (data-driven)';
+const BOUNDARY_DATA = path.join(ROOT, 'postman', 'data', 'position-boundaries.json');
 
 // Short, unique id used to tag seed rows and prefix ids created by the tests.
 const runId = process.env.TEST_RUN_ID || Date.now().toString(36);
 
-function runNewman() {
+function runNewman({ folder, iterationData, reportName, title }) {
   const reportsDir = path.resolve(ROOT, config.reportsDir);
   fs.mkdirSync(reportsDir, { recursive: true });
 
@@ -23,18 +27,21 @@ function runNewman() {
       {
         collection: COLLECTION,
         environment: ENVIRONMENT,
+        folder,
+        ...(iterationData ? { iterationData } : {}),
         // Secrets/URLs are injected at runtime and never stored in the environment file.
         envVar: [
           { key: 'baseUrl', value: config.baseUrl },
           { key: 'apiKey', value: config.apiKey },
           { key: 'runId', value: runId },
         ],
-        reporters: ['cli', 'junit', 'htmlextra'],
+        // Iteration runs use writeIterationJunit instead of the built-in junit reporter (see junit-iterations.js).
+        reporters: iterationData ? ['cli', 'htmlextra'] : ['cli', 'junit', 'htmlextra'],
         reporter: {
-          junit: { export: path.join(reportsDir, 'junit.xml') },
+          junit: { export: path.join(reportsDir, `junit${reportName}.xml`) },
           htmlextra: {
-            export: path.join(reportsDir, 'report.html'),
-            title: 'Tracker Positions API - Test Report',
+            export: path.join(reportsDir, `report${reportName}.html`),
+            title: `Tracker Positions API - ${title}`,
             browserTitle: 'Tracker Positions API tests',
             showEnvironmentData: false,
             // Keep request/response details for debugging, but never write the API key to artifacts.
@@ -45,7 +52,15 @@ function runNewman() {
         },
         timeoutRequest: 10000,
       },
-      (err, summary) => (err ? reject(err) : resolve(summary)),
+      (err, summary) => {
+        if (err) return reject(err);
+        try {
+          if (iterationData) writeIterationJunit(summary, path.join(reportsDir, `junit${reportName}.xml`));
+        } catch (writeErr) {
+          return reject(writeErr);
+        }
+        return resolve(summary);
+      },
     );
   });
 }
@@ -59,11 +74,23 @@ async function main() {
     console.log('[setup] seeding test data');
     await db.seed(runId);
 
-    const summary = await runNewman();
-    const { failures } = summary.run;
-    const { assertions, requests } = summary.run.stats;
-    console.log(`[result] requests: ${requests.total}, assertions: ${assertions.total}, failed assertions: ${assertions.failed}, total failures (incl. script errors): ${failures.length}`);
-    exitCode = failures.length > 0 || summary.error ? 1 : 0;
+    const mainFolders = JSON.parse(fs.readFileSync(COLLECTION, 'utf8')).item
+      .map((f) => f.name)
+      .filter((name) => name !== BOUNDARY_FOLDER);
+    const passes = [
+      { label: 'main suite', folder: mainFolders, reportName: '', title: 'Test Report' },
+      { label: 'boundary cases', folder: BOUNDARY_FOLDER, iterationData: BOUNDARY_DATA, reportName: '-boundaries', title: 'Boundary Test Report' },
+    ];
+    let failed = false;
+    for (const pass of passes) {
+      console.log(`[newman] ${pass.label}`);
+      const summary = await runNewman(pass);
+      const { failures } = summary.run;
+      const { assertions, requests } = summary.run.stats;
+      console.log(`[result] ${pass.label}: requests: ${requests.total}, assertions: ${assertions.total}, failed assertions: ${assertions.failed}, total failures (incl. script errors): ${failures.length}`);
+      failed = failed || failures.length > 0 || Boolean(summary.error);
+    }
+    exitCode = failed ? 1 : 0;
   } catch (err) {
     console.error(`[error] ${err.stack || err.message}`);
   } finally {
