@@ -105,14 +105,22 @@ Reports: `reports/junit-boundaries.xml` and `reports/report-boundaries.html`.
 **Newman CLI.** Use this to run with your own options or a different data file. It does not clean up, so run
 `npm run db:cleanup` afterwards (before re-running, too, or the same ids return 409).
 
+The key is read from the `API_KEY` environment variable, so it is not typed on the command line or saved in shell history.
+
 ```bash
-npx newman run postman/TrackerPositions.postman_collection.json -e postman/local.postman_environment.json --folder "03b POST /positions - boundaries (data-driven)" -d postman/data/position-boundaries.json --env-var "apiKey=<your API key>"
+# bash: load .env first with: set -a; . ./.env; set +a
+npx newman run postman/TrackerPositions.postman_collection.json -e postman/local.postman_environment.json --folder "03b POST /positions - boundaries (data-driven)" -d postman/data/position-boundaries.json --env-var "apiKey=$API_KEY"
+npm run db:cleanup
+```
+
+```powershell
+# PowerShell: set $env:API_KEY first, e.g. $env:API_KEY = Read-Host -MaskInput 'API key'
+npx newman run postman/TrackerPositions.postman_collection.json -e postman/local.postman_environment.json --folder "03b POST /positions - boundaries (data-driven)" -d postman/data/position-boundaries.json --env-var "apiKey=$env:API_KEY"
 npm run db:cleanup
 ```
 
 - Add `-r cli,htmlextra --reporter-htmlextra-export reports/manual-boundaries.html --reporter-htmlextra-skipHeaders X-Api-Key` for an HTML report without the API key.
 - To try only a few cases, copy them into a new JSON file (it must still be an array) and pass it to `-d`.
-- The command is one line, so it works the same in bash, PowerShell and cmd.
 
 **Postman app (Collection Runner).**
 
