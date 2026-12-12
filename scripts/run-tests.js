@@ -26,8 +26,6 @@ const junitFile = (reportName) => path.join(reportsDir(), `junit${reportName}.xm
 
 function runNewman({ folder, iterationData, reportName, title }) {
   fs.mkdirSync(reportsDir(), { recursive: true });
-  // A stale file from an earlier run must not end up in this run's HTML report.
-  fs.rmSync(junitFile(reportName), { force: true });
 
   return new Promise((resolve, reject) => {
     newman.run(
@@ -92,6 +90,8 @@ async function main() {
       { label: 'boundary cases', folder: BOUNDARY_FOLDER, iterationData: BOUNDARY_DATA, reportName: '-boundaries', title: 'Boundary Test Report' },
     ];
     passes = boundariesOnly ? allPasses.filter((p) => p.iterationData) : allPasses;
+    // Files from an earlier run must not end up in this run's HTML report, even if a pass never runs.
+    passes.forEach((p) => fs.rmSync(junitFile(p.reportName), { force: true }));
     let failed = false;
     for (const pass of passes) {
       console.log(`[newman] ${pass.label}`);
