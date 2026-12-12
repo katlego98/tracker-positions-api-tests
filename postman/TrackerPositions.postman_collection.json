@@ -1,0 +1,3808 @@
+{
+  "info": {
+    "name": "Tracker Positions API",
+    "description": "Automated API tests for the Tracker telematics Positions API (POST /positions, GET /positions/{id}, OData queries on GET /positions).\n\nVariables: `baseUrl`, `apiKey` and `runId` are supplied by the environment / Newman at runtime. Seed data (D-SEED-*) is inserted into SQL Server by scripts/run-tests.js before the run and removed afterwards; positions created by the tests use the `T-{{runId}}-` prefix and are cleaned up the same way.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      {
+        "key": "key",
+        "value": "X-Api-Key",
+        "type": "string"
+      },
+      {
+        "key": "value",
+        "value": "{{apiKey}}",
+        "type": "string"
+      },
+      {
+        "key": "in",
+        "value": "header",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Running from the Postman UI without the runner: generate a runId so created ids stay unique.",
+          "if (!pm.variables.get('runId')) {",
+          "    pm.collectionVariables.set('runId', Date.now().toString(36));",
+          "}"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('Response time is below ' + pm.variables.get('maxResponseTimeMs') + ' ms', () => {",
+          "    pm.expect(pm.response.responseTime).to.be.below(Number(pm.variables.get('maxResponseTimeMs')));",
+          "});",
+          "if (pm.response.text()) {",
+          "    pm.test('Response is JSON', () => pm.expect(pm.response.headers.get('Content-Type')).to.match(/json/));",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "maxResponseTimeMs",
+      "value": "2000"
+    },
+    {
+      "key": "positionSchema",
+      "value": "{\"type\":\"object\",\"required\":[\"id\",\"deviceId\",\"occurredAt\",\"latitude\",\"longitude\"],\"additionalProperties\":false,\"properties\":{\"id\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":50},\"deviceId\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":50},\"occurredAt\":{\"type\":\"string\",\"pattern\":\"^\\\\d{4}-\\\\d{2}-\\\\d{2}T\\\\d{2}:\\\\d{2}:\\\\d{2}(\\\\.\\\\d+)?Z$\"},\"latitude\":{\"type\":\"number\",\"minimum\":-90,\"maximum\":90},\"longitude\":{\"type\":\"number\",\"minimum\":-180,\"maximum\":180},\"speedKph\":{\"type\":[\"number\",\"null\"],\"minimum\":0},\"headingDeg\":{\"type\":[\"integer\",\"null\"],\"minimum\":0,\"maximum\":359}}}"
+    },
+    {
+      "key": "collectionSchema",
+      "value": "{\"type\":\"object\",\"required\":[\"value\"],\"properties\":{\"value\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"required\":[\"id\",\"deviceId\",\"occurredAt\",\"latitude\",\"longitude\"],\"additionalProperties\":false,\"properties\":{\"id\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":50},\"deviceId\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":50},\"occurredAt\":{\"type\":\"string\",\"pattern\":\"^\\\\d{4}-\\\\d{2}-\\\\d{2}T\\\\d{2}:\\\\d{2}:\\\\d{2}(\\\\.\\\\d+)?Z$\"},\"latitude\":{\"type\":\"number\",\"minimum\":-90,\"maximum\":90},\"longitude\":{\"type\":\"number\",\"minimum\":-180,\"maximum\":180},\"speedKph\":{\"type\":[\"number\",\"null\"],\"minimum\":0},\"headingDeg\":{\"type\":[\"integer\",\"null\"],\"minimum\":0,\"maximum\":359}}}},\"@odata.count\":{\"type\":\"integer\",\"minimum\":0}}}"
+    },
+    {
+      "key": "problemSchema",
+      "value": "{\"type\":\"object\",\"required\":[\"status\",\"title\"],\"properties\":{\"status\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\"},\"detail\":{\"type\":\"string\"},\"errors\":{\"type\":\"object\"}}}"
+    }
+  ],
+  "item": [
+    {
+      "name": "00 Health",
+      "description": "Service availability (no authentication required).",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Service reports Healthy', () => pm.expect(pm.response.json().status).to.eql('Healthy'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 Authentication",
+      "description": "The API requires a valid X-Api-Key header on every resource endpoint.",
+      "item": [
+        {
+          "name": "GET /positions without X-Api-Key returns 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(401);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /positions with an invalid X-Api-Key returns 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Api-Key",
+                "value": "invalid-{{runId}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(401);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /positions/{id} with an empty X-Api-Key returns 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Api-Key",
+                "value": ""
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions/seed-alpha-01",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "seed-alpha-01"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(401);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /positions without X-Api-Key returns 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-noauth\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(401);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unauthenticated POST did not persist data",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions/T-{{runId}}-noauth",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "T-{{runId}}-noauth"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "X-Api-Key header name is case-insensitive",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions/seed-alpha-01",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "seed-alpha-01"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 POST /positions - functional",
+      "description": "Happy-path ingestion, including round-tripping through GET /positions/{id}.",
+      "item": [
+        {
+          "name": "Create a position with all fields",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-001\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Body matches the position schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('positionSchema')));",
+                  "});",
+                  "pm.test('Response echoes the submitted position', () => {",
+                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+                  "    const body = pm.response.json();",
+                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
+                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
+                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
+                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
+                  "});",
+                  "pm.test('Location header points to the new resource', () => {",
+                  "    const id = pm.response.json().id;",
+                  "    pm.expect(pm.response.headers.get('Location')).to.eql('/positions/' + encodeURIComponent(id));",
+                  "});",
+                  "pm.collectionVariables.set('createdPosition', JSON.stringify(pm.response.json()));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Retrieve the created position by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions/T-{{runId}}-001",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "T-{{runId}}-001"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the position schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('positionSchema')));",
+                  "});",
+                  "pm.test('Stored position equals the created position', () => {",
+                  "    pm.expect(pm.response.json()).to.eql(JSON.parse(pm.collectionVariables.get('createdPosition')));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create a position without optional speedKph/headingDeg",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-002\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Body matches the position schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('positionSchema')));",
+                  "});",
+                  "pm.test('Response echoes the submitted position', () => {",
+                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+                  "    const body = pm.response.json();",
+                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
+                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
+                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
+                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create a position with a non-UTC offset (normalised to UTC)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-003\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T14:34:56+02:00\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Body matches the position schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('positionSchema')));",
+                  "});",
+                  "pm.test('Response echoes the submitted position', () => {",
+                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+                  "    const body = pm.response.json();",
+                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
+                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
+                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
+                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
+                  "});",
+                  "pm.test('occurredAt is returned in UTC', () => pm.expect(pm.response.json().occurredAt).to.eql('2025-01-15T12:34:56Z'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create a position with fractional seconds",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-004\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56.789Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Response echoes the submitted position', () => {",
+                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+                  "    const body = pm.response.json();",
+                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
+                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
+                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
+                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
+                  "});",
+                  "pm.test('Milliseconds are preserved', () => pm.expect(pm.response.json().occurredAt).to.eql('2025-01-15T12:34:56.789Z'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Boundary: maximum latitude/longitude/heading and zero speed accepted",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-005\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": 90,\n  \"longitude\": 180,\n  \"speedKph\": 0,\n  \"headingDeg\": 359\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Response echoes the submitted position', () => {",
+                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+                  "    const body = pm.response.json();",
+                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
+                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
+                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
+                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Boundary: minimum latitude/longitude/heading accepted",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-006\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -90,\n  \"longitude\": -180,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Response echoes the submitted position', () => {",
+                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+                  "    const body = pm.response.json();",
+                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
+                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
+                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
+                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 POST /positions - negative & boundary",
+      "description": "Invalid payloads are rejected with 400 + per-field validation errors and are never persisted.",
+      "item": [
+        {
+          "name": "Latitude above 90 is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-neg-01\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": 90.0001,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: latitude', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.latitude').to.have.property('latitude');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Latitude below -90 is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-neg-02\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -90.0001,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: latitude', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.latitude').to.have.property('latitude');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Longitude above 180 is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-neg-03\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 180.0001,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: longitude', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.longitude').to.have.property('longitude');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Longitude below -180 is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-neg-04\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": -180.0001,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: longitude', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.longitude').to.have.property('longitude');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Latitude as a string is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-neg-05\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": \"-33.9249\",\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: latitude', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.latitude').to.have.property('latitude');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing id is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: id', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.id').to.have.property('id');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing deviceId is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-neg-07\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: deviceId', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.deviceId').to.have.property('deviceId');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing occurredAt is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-neg-08\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: occurredAt', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.occurredAt').to.have.property('occurredAt');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Non-ISO 8601 occurredAt is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-neg-09\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"15/01/2025 12:34:56\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: occurredAt', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.occurredAt').to.have.property('occurredAt');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Impossible calendar date is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-neg-10\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-02-30T10:00:00Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: occurredAt', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.occurredAt').to.have.property('occurredAt');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "occurredAt without a timezone offset is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-neg-11\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: occurredAt', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.occurredAt').to.have.property('occurredAt');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Negative speedKph is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-neg-12\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": -0.1,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: speedKph', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.speedKph').to.have.property('speedKph');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "headingDeg of 360 is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-neg-13\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 360\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: headingDeg', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.headingDeg').to.have.property('headingDeg');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "id longer than 50 characters is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": -33.9249,\n  \"longitude\": 18.4241,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: id', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.id').to.have.property('id');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Empty object reports every required field",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: id, deviceId, occurredAt, latitude, longitude', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.id').to.have.property('id');",
+                  "    pm.expect(errors, 'errors.deviceId').to.have.property('deviceId');",
+                  "    pm.expect(errors, 'errors.occurredAt').to.have.property('occurredAt');",
+                  "    pm.expect(errors, 'errors.latitude').to.have.property('latitude');",
+                  "    pm.expect(errors, 'errors.longitude').to.have.property('longitude');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Malformed JSON is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"id\": \"T-{{runId}}-neg-15\", \"latitude\": "
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Validation errors reported for: body', () => {",
+                  "    const errors = pm.response.json().errors || {};",
+                  "    pm.expect(errors, 'errors.body').to.have.property('body');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Non-JSON content type returns 415",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/plain"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"id\":\"T-{{runId}}-neg-16\",\"deviceId\":\"D-T-{{runId}}-A\",\"occurredAt\":\"2025-01-15T12:34:56Z\",\"latitude\":-33.9249,\"longitude\":18.4241,\"speedKph\":60.5,\"headingDeg\":90}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 415', () => pm.response.to.have.status(415));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(415);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Duplicate id returns 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-001\",\n  \"deviceId\": \"D-T-{{runId}}-A\",\n  \"occurredAt\": \"2025-01-15T12:34:56Z\",\n  \"latitude\": 1,\n  \"longitude\": 1,\n  \"speedKph\": 60.5,\n  \"headingDeg\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(409);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rejected position was not persisted",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions/T-{{runId}}-neg-01",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "T-{{runId}}-neg-01"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Duplicate POST did not overwrite the original",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions/T-{{runId}}-001",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "T-{{runId}}-001"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Original values are unchanged', () => {",
+                  "    pm.expect(pm.response.json()).to.eql(JSON.parse(pm.collectionVariables.get('createdPosition')));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 GET /positions/{id}",
+      "description": "Single-resource retrieval against seeded SQL data.",
+      "item": [
+        {
+          "name": "Seeded position is returned with exact values",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions/seed-alpha-03",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "seed-alpha-03"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the position schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('positionSchema')));",
+                  "});",
+                  "pm.test('Values match the SQL seed row', () => {",
+                  "    pm.expect(pm.response.json()).to.eql({",
+                  "        id: 'seed-alpha-03', deviceId: 'D-SEED-ALPHA', occurredAt: '2025-01-15T12:34:56Z',",
+                  "        latitude: -33.94, longitude: 18.44, speedKph: 60.5, headingDeg: 90",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown id returns 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions/does-not-exist-{{runId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "does-not-exist-{{runId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "URL-encoded id with a space returns 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions/no%20such%20id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "no%20such%20id"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 OData $filter",
+      "description": "Equality and date-range filters (inclusive ge/le) against deterministic seed data.",
+      "item": [
+        {
+          "name": "Filter by deviceId equality",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns exactly ids: seed-alpha-01, seed-alpha-02, seed-alpha-03, seed-alpha-04, seed-alpha-05, seed-alpha-06', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.have.members([\"seed-alpha-01\",\"seed-alpha-02\",\"seed-alpha-03\",\"seed-alpha-04\",\"seed-alpha-05\",\"seed-alpha-06\"]);",
+                  "});",
+                  "pm.test('Every item: deviceId is D-SEED-ALPHA', () => {",
+                  "    pm.response.json().value.forEach(p => pm.expect(p.deviceId === 'D-SEED-ALPHA', p.id).to.be.true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Filter by unknown deviceId returns an empty list",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-UNKNOWN'",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-UNKNOWN'"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns 0 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Filter by date range (one day)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=startswith(deviceId,'D-SEED-') and occurredAt ge 2025-01-15T00:00:00Z and occurredAt le 2025-01-15T23:59:59Z",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "startswith(deviceId,'D-SEED-') and occurredAt ge 2025-01-15T00:00:00Z and occurredAt le 2025-01-15T23:59:59Z"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns 8 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(8));",
+                  "pm.test('Every item: occurredAt within 2025-01-15', () => {",
+                  "    pm.response.json().value.forEach(p => pm.expect(p.occurredAt >= '2025-01-15T00:00:00Z' && p.occurredAt <= '2025-01-15T23:59:59Z', p.id).to.be.true);",
+                  "});",
+                  "pm.test('Every item: device is ALPHA or BRAVO', () => {",
+                  "    pm.response.json().value.forEach(p => pm.expect(['D-SEED-ALPHA', 'D-SEED-BRAVO'].includes(p.deviceId), p.id).to.be.true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Date range bounds are inclusive",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA' and occurredAt ge 2025-01-15T23:59:59Z and occurredAt le 2025-01-16T00:00:00Z",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA' and occurredAt ge 2025-01-15T23:59:59Z and occurredAt le 2025-01-16T00:00:00Z"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns exactly ids: seed-alpha-05, seed-alpha-06', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.have.members([\"seed-alpha-05\",\"seed-alpha-06\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Date range with quoted literals (contract style)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=startswith(deviceId,'D-SEED-') and occurredAt ge '2025-01-15T00:00:00Z' and occurredAt le '2025-01-15T23:59:59Z'",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "startswith(deviceId,'D-SEED-') and occurredAt ge '2025-01-15T00:00:00Z' and occurredAt le '2025-01-15T23:59:59Z'"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns 8 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(8));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Date literal with a timezone offset",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA' and occurredAt eq 2025-01-15T14:34:56%2B02:00",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA' and occurredAt eq 2025-01-15T14:34:56%2B02:00"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns exactly ids: seed-alpha-03', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.have.members([\"seed-alpha-03\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Contract example: deviceId + date range + orderby desc + top + count",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA' and occurredAt ge 2025-01-15T00:00:00Z and occurredAt le 2025-01-15T23:59:59Z&$orderby=occurredAt desc&$top=50&$count=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA' and occurredAt ge 2025-01-15T00:00:00Z and occurredAt le 2025-01-15T23:59:59Z"
+                },
+                {
+                  "key": "$orderby",
+                  "value": "occurredAt desc"
+                },
+                {
+                  "key": "$top",
+                  "value": "50"
+                },
+                {
+                  "key": "$count",
+                  "value": "true"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('@odata.count is 5', () => pm.expect(pm.response.json()['@odata.count']).to.eql(5));",
+                  "pm.test('Returns ids in order: seed-alpha-05, seed-alpha-04, seed-alpha-03, seed-alpha-02, seed-alpha-01', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([\"seed-alpha-05\",\"seed-alpha-04\",\"seed-alpha-03\",\"seed-alpha-02\",\"seed-alpha-01\"]);",
+                  "});",
+                  "pm.test('Items are sorted by occurredAt desc', () => {",
+                  "    const times = pm.response.json().value.map(p => Date.parse(p.occurredAt));",
+                  "    const sorted = [...times].sort((a, b) => b - a);",
+                  "    pm.expect(times).to.eql(sorted);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Combine conditions with or",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-BRAVO' or deviceId eq 'D-SEED-CHARLIE'&$count=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-BRAVO' or deviceId eq 'D-SEED-CHARLIE'"
+                },
+                {
+                  "key": "$count",
+                  "value": "true"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('@odata.count is 5', () => pm.expect(pm.response.json()['@odata.count']).to.eql(5));",
+                  "pm.test('@odata.count equals the number of items returned', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body['@odata.count']).to.eql(body.value.length);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Date range with no matches returns an empty list",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=startswith(deviceId,'D-SEED-') and occurredAt ge 2030-01-01T00:00:00Z",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "startswith(deviceId,'D-SEED-') and occurredAt ge 2030-01-01T00:00:00Z"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns 0 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(0));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 OData string functions",
+      "description": "startswith / contains on deviceId.",
+      "item": [
+        {
+          "name": "startswith(deviceId) matches all seeded devices",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=startswith(deviceId,'D-SEED-')&$count=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "startswith(deviceId,'D-SEED-')"
+                },
+                {
+                  "key": "$count",
+                  "value": "true"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('@odata.count is 11', () => pm.expect(pm.response.json()['@odata.count']).to.eql(11));",
+                  "pm.test('@odata.count equals the number of items returned', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body['@odata.count']).to.eql(body.value.length);",
+                  "});",
+                  "pm.test('Every item: deviceId starts with \\'D-SEED-\\'', () => {",
+                  "    pm.response.json().value.forEach(p => pm.expect(p.deviceId.startsWith('D-SEED-'), p.id).to.be.true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "contains(deviceId) matches a substring",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=contains(deviceId,'BRAV')",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "contains(deviceId,'BRAV')"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns exactly ids: seed-bravo-01, seed-bravo-02, seed-bravo-03', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.have.members([\"seed-bravo-01\",\"seed-bravo-02\",\"seed-bravo-03\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "contains(deviceId) with no match returns an empty list",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=contains(deviceId,'ZZZ-NO-MATCH')",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "contains(deviceId,'ZZZ-NO-MATCH')"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns 0 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "startswith combined with a date range",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=startswith(deviceId,'D-SEED-CH') and occurredAt lt 2025-01-14T12:00:00Z",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "startswith(deviceId,'D-SEED-CH') and occurredAt lt 2025-01-14T12:00:00Z"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns exactly ids: seed-charlie-01', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.have.members([\"seed-charlie-01\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07 OData $orderby",
+      "description": "Sorting by occurredAt ascending, descending and default direction.",
+      "item": [
+        {
+          "name": "Order by occurredAt asc",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'&$orderby=occurredAt asc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                },
+                {
+                  "key": "$orderby",
+                  "value": "occurredAt asc"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns ids in order: seed-alpha-01, seed-alpha-02, seed-alpha-03, seed-alpha-04, seed-alpha-05, seed-alpha-06', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([\"seed-alpha-01\",\"seed-alpha-02\",\"seed-alpha-03\",\"seed-alpha-04\",\"seed-alpha-05\",\"seed-alpha-06\"]);",
+                  "});",
+                  "pm.test('Items are sorted by occurredAt asc', () => {",
+                  "    const times = pm.response.json().value.map(p => Date.parse(p.occurredAt));",
+                  "    const sorted = [...times].sort((a, b) => a - b);",
+                  "    pm.expect(times).to.eql(sorted);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order by occurredAt desc",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'&$orderby=occurredAt desc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                },
+                {
+                  "key": "$orderby",
+                  "value": "occurredAt desc"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns ids in order: seed-alpha-06, seed-alpha-05, seed-alpha-04, seed-alpha-03, seed-alpha-02, seed-alpha-01', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([\"seed-alpha-06\",\"seed-alpha-05\",\"seed-alpha-04\",\"seed-alpha-03\",\"seed-alpha-02\",\"seed-alpha-01\"]);",
+                  "});",
+                  "pm.test('Items are sorted by occurredAt desc', () => {",
+                  "    const times = pm.response.json().value.map(p => Date.parse(p.occurredAt));",
+                  "    const sorted = [...times].sort((a, b) => b - a);",
+                  "    pm.expect(times).to.eql(sorted);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Default direction is ascending",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'&$orderby=occurredAt",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                },
+                {
+                  "key": "$orderby",
+                  "value": "occurredAt"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns ids in order: seed-alpha-01, seed-alpha-02, seed-alpha-03, seed-alpha-04, seed-alpha-05, seed-alpha-06', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([\"seed-alpha-01\",\"seed-alpha-02\",\"seed-alpha-03\",\"seed-alpha-04\",\"seed-alpha-05\",\"seed-alpha-06\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Order across multiple devices desc",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=startswith(deviceId,'D-SEED-')&$orderby=occurredAt desc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "startswith(deviceId,'D-SEED-')"
+                },
+                {
+                  "key": "$orderby",
+                  "value": "occurredAt desc"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns 11 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(11));",
+                  "pm.test('Items are sorted by occurredAt desc', () => {",
+                  "    const times = pm.response.json().value.map(p => Date.parse(p.occurredAt));",
+                  "    const sorted = [...times].sort((a, b) => b - a);",
+                  "    pm.expect(times).to.eql(sorted);",
+                  "});",
+                  "pm.test('Newest and oldest seed rows are at the ends', () => {",
+                  "    const ids = pm.response.json().value.map(p => p.id);",
+                  "    pm.expect(ids[0]).to.eql('seed-alpha-06');",
+                  "    pm.expect(ids[ids.length - 1]).to.eql('seed-charlie-01');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "08 OData $top",
+      "description": "Limiting results, including edge values (0, max, above max, negative, non-numeric).",
+      "item": [
+        {
+          "name": "$top=1 returns the latest position",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'&$orderby=occurredAt desc&$top=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                },
+                {
+                  "key": "$orderby",
+                  "value": "occurredAt desc"
+                },
+                {
+                  "key": "$top",
+                  "value": "1"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns ids in order: seed-alpha-06', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([\"seed-alpha-06\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$top=3 returns the first three in order",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'&$orderby=occurredAt asc&$top=3",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                },
+                {
+                  "key": "$orderby",
+                  "value": "occurredAt asc"
+                },
+                {
+                  "key": "$top",
+                  "value": "3"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns ids in order: seed-alpha-01, seed-alpha-02, seed-alpha-03', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([\"seed-alpha-01\",\"seed-alpha-02\",\"seed-alpha-03\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$top=0 returns no items but the total count",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'&$top=0&$count=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                },
+                {
+                  "key": "$top",
+                  "value": "0"
+                },
+                {
+                  "key": "$count",
+                  "value": "true"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns 0 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(0));",
+                  "pm.test('@odata.count is 6', () => pm.expect(pm.response.json()['@odata.count']).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$top larger than the result set returns everything",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'&$top=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                },
+                {
+                  "key": "$top",
+                  "value": "50"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns 6 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(6));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$top=1000 (maximum) is accepted",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=startswith(deviceId,'D-SEED-')&$top=1000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "startswith(deviceId,'D-SEED-')"
+                },
+                {
+                  "key": "$top",
+                  "value": "1000"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Returns 11 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(11));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$top=1001 (above maximum) is rejected",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$top=1001",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$top",
+                  "value": "1001"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/limit of .1000./i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$top=-1 is rejected",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$top=-1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$top",
+                  "value": "-1"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/non-negative integer/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$top=abc is rejected",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$top=abc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$top",
+                  "value": "abc"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/non-negative integer/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "09 OData $count",
+      "description": "@odata.count reports the total number of matches, independent of $top.",
+      "item": [
+        {
+          "name": "$count=true matches the number of items",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'&$count=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                },
+                {
+                  "key": "$count",
+                  "value": "true"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('@odata.count is 6', () => pm.expect(pm.response.json()['@odata.count']).to.eql(6));",
+                  "pm.test('@odata.count equals the number of items returned', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body['@odata.count']).to.eql(body.value.length);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$count=true with $top reports the total, not the page size",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'&$count=true&$top=2",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                },
+                {
+                  "key": "$count",
+                  "value": "true"
+                },
+                {
+                  "key": "$top",
+                  "value": "2"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('@odata.count is 6', () => pm.expect(pm.response.json()['@odata.count']).to.eql(6));",
+                  "pm.test('Returns 2 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(2));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$count=true without a filter is at least the seeded rows",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$count=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$count",
+                  "value": "true"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('@odata.count >= 11 seeded rows and >= items returned', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body['@odata.count']).to.be.at.least(11);",
+                  "    pm.expect(body['@odata.count']).to.be.at.least(body.value.length);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$count=false omits the count",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'&$count=false",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                },
+                {
+                  "key": "$count",
+                  "value": "false"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('@odata.count is not returned', () => pm.expect(pm.response.json()).to.not.have.property('@odata.count'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Omitting $count omits the count",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('@odata.count is not returned', () => pm.expect(pm.response.json()).to.not.have.property('@odata.count'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$count=yes is rejected",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$count=yes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$count",
+                  "value": "yes"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/not a valid count option/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "10 OData invalid queries",
+      "description": "Unsupported or malformed OData options return 400 problem details.",
+      "item": [
+        {
+          "name": "Unknown property in $filter",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=foo eq 'x'",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "foo eq 'x'"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/property named 'foo'/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Syntax error in $filter",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/expression expected/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsupported string function (endswith)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=endswith(deviceId,'A')",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "endswith(deviceId,'A')"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/'endswith' is not allowed/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid date literal",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=occurredAt ge 'not-a-date'",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "occurredAt ge 'not-a-date'"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/incompatible types/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Arithmetic operators are not supported",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=speedKph add 1 gt 10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "speedKph add 1 gt 10"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/'Add' is not allowed/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$orderby on a non-sortable property",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$orderby=latitude",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$orderby",
+                  "value": "latitude"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/'latitude' is not allowed/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$orderby with an invalid direction",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$orderby=occurredAt sideways",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$orderby",
+                  "value": "occurredAt sideways"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/syntax error/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsupported query option $skip",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$skip=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$skip",
+                  "value": "1"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/'Skip' is not allowed/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsupported query option $select",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$select=id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$select",
+                  "value": "id"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/'Select' is not allowed/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown $-prefixed query option",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$foo=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$foo",
+                  "value": "1"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Body is RFC 7807 problem details', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
+                  "    pm.expect(pm.response.json().status).to.eql(400);",
+                  "});",
+                  "pm.test('Error explains the invalid query', () => {",
+                  "    pm.expect(pm.response.json().detail).to.match(/'\\$foo'/i);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "11 Data integrity",
+      "description": "Data created through the API is consistently reflected by queries: filters, sorting, counts and single reads agree.",
+      "item": [
+        {
+          "name": "Create integrity position 1 (10:00)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-int-1\",\n  \"deviceId\": \"D-T-{{runId}}-INT\",\n  \"occurredAt\": \"2025-03-01T10:00:00Z\",\n  \"latitude\": -25.7579,\n  \"longitude\": 28.2393,\n  \"speedKph\": 41,\n  \"headingDeg\": 10\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Response echoes the submitted position', () => {",
+                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+                  "    const body = pm.response.json();",
+                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
+                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
+                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
+                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
+                  "});",
+                  "const created = [JSON.parse(pm.variables.replaceIn(pm.request.body.raw))];",
+                  "pm.collectionVariables.set('integrityPositions', JSON.stringify(created));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create integrity position 2 (12:00)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-int-2\",\n  \"deviceId\": \"D-T-{{runId}}-INT\",\n  \"occurredAt\": \"2025-03-01T12:00:00Z\",\n  \"latitude\": -25.7679,\n  \"longitude\": 28.2493,\n  \"speedKph\": 42,\n  \"headingDeg\": 20\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Response echoes the submitted position', () => {",
+                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+                  "    const body = pm.response.json();",
+                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
+                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
+                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
+                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
+                  "});",
+                  "const created = JSON.parse(pm.collectionVariables.get('integrityPositions'));",
+                  "created.push(JSON.parse(pm.variables.replaceIn(pm.request.body.raw)));",
+                  "pm.collectionVariables.set('integrityPositions', JSON.stringify(created));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create integrity position 3 (11:00, out of order)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/positions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"T-{{runId}}-int-3\",\n  \"deviceId\": \"D-T-{{runId}}-INT\",\n  \"occurredAt\": \"2025-03-01T11:00:00Z\",\n  \"latitude\": -25.7779,\n  \"longitude\": 28.2593,\n  \"speedKph\": 43,\n  \"headingDeg\": 30\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Response echoes the submitted position', () => {",
+                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+                  "    const body = pm.response.json();",
+                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
+                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
+                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
+                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
+                  "});",
+                  "const created = JSON.parse(pm.collectionVariables.get('integrityPositions'));",
+                  "created.push(JSON.parse(pm.variables.replaceIn(pm.request.body.raw)));",
+                  "pm.collectionVariables.set('integrityPositions', JSON.stringify(created));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Query returns exactly the created positions with matching values",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-T-{{runId}}-INT'&$count=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-T-{{runId}}-INT'"
+                },
+                {
+                  "key": "$count",
+                  "value": "true"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('@odata.count is 3', () => pm.expect(pm.response.json()['@odata.count']).to.eql(3));",
+                  "pm.test('@odata.count equals the number of items returned', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body['@odata.count']).to.eql(body.value.length);",
+                  "});",
+                  "pm.test('Every created position is returned with identical values', () => {",
+                  "    const created = JSON.parse(pm.collectionVariables.get('integrityPositions'));",
+                  "    const byId = Object.fromEntries(pm.response.json().value.map(p => [p.id, p]));",
+                  "    pm.expect(Object.keys(byId)).to.have.members(created.map(p => p.id));",
+                  "    created.forEach(c => {",
+                  "        const r = byId[c.id];",
+                  "        ['deviceId', 'latitude', 'longitude', 'speedKph', 'headingDeg'].forEach(k => pm.expect(r[k], c.id + '.' + k).to.eql(c[k]));",
+                  "        pm.expect(Date.parse(r.occurredAt), c.id + '.occurredAt').to.eql(Date.parse(c.occurredAt));",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sorted desc reflects occurredAt, not insertion order",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-T-{{runId}}-INT'&$orderby=occurredAt desc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-T-{{runId}}-INT'"
+                },
+                {
+                  "key": "$orderby",
+                  "value": "occurredAt desc"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('Items are sorted by occurredAt desc', () => {",
+                  "    const times = pm.response.json().value.map(p => Date.parse(p.occurredAt));",
+                  "    const sorted = [...times].sort((a, b) => b - a);",
+                  "    pm.expect(times).to.eql(sorted);",
+                  "});",
+                  "pm.test('Order is int-2, int-3, int-1', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([pm.variables.replaceIn('T-{{runId}}-int-2'), pm.variables.replaceIn('T-{{runId}}-int-3'), pm.variables.replaceIn('T-{{runId}}-int-1')]);",
+                  "});",
+                  "pm.collectionVariables.set('integrityLatest', JSON.stringify(pm.response.json().value[0]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET by id matches the item returned by the query",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions/T-{{runId}}-int-2",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "T-{{runId}}-int-2"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Single read equals the query result', () => {",
+                  "    pm.expect(pm.response.json()).to.eql(JSON.parse(pm.collectionVariables.get('integrityLatest')));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "$top=1 asc returns the earliest while $count reports all",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-T-{{runId}}-INT'&$orderby=occurredAt asc&$top=1&$count=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-T-{{runId}}-INT'"
+                },
+                {
+                  "key": "$orderby",
+                  "value": "occurredAt asc"
+                },
+                {
+                  "key": "$top",
+                  "value": "1"
+                },
+                {
+                  "key": "$count",
+                  "value": "true"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('@odata.count is 3', () => pm.expect(pm.response.json()['@odata.count']).to.eql(3));",
+                  "pm.test('Returns 1 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(1));",
+                  "pm.test('Earliest is int-1', () => pm.expect(pm.response.json().value[0].id).to.eql(pm.variables.replaceIn('T-{{runId}}-int-1')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Date sub-range returns the matching subset",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-T-{{runId}}-INT' and occurredAt ge 2025-03-01T10:30:00Z and occurredAt le 2025-03-01T12:00:00Z&$orderby=occurredAt asc&$count=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-T-{{runId}}-INT' and occurredAt ge 2025-03-01T10:30:00Z and occurredAt le 2025-03-01T12:00:00Z"
+                },
+                {
+                  "key": "$orderby",
+                  "value": "occurredAt asc"
+                },
+                {
+                  "key": "$count",
+                  "value": "true"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('@odata.count is 2', () => pm.expect(pm.response.json()['@odata.count']).to.eql(2));",
+                  "pm.test('Returns int-3 then int-2', () => {",
+                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([pm.variables.replaceIn('T-{{runId}}-int-3'), pm.variables.replaceIn('T-{{runId}}-int-2')]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Seed data is unaffected by test writes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions?$filter=deviceId eq 'D-SEED-ALPHA'&$count=true&$top=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions"
+              ],
+              "query": [
+                {
+                  "key": "$filter",
+                  "value": "deviceId eq 'D-SEED-ALPHA'"
+                },
+                {
+                  "key": "$count",
+                  "value": "true"
+                },
+                {
+                  "key": "$top",
+                  "value": "0"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body matches the OData collection schema', () => {",
+                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
+                  "});",
+                  "pm.test('@odata.count is 6', () => pm.expect(pm.response.json()['@odata.count']).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

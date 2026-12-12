@@ -1,0 +1,134 @@
+# Azure DevOps pipeline: runs the Postman/Newman API test suite headlessly on a Microsoft-hosted Ubuntu agent.
+#
+# Pipeline variables (Pipelines > Edit > Variables, mark as secret):
+#   API_KEY            required  - value sent in X-Api-Key (and configured on the local API)
+#   MSSQL_SA_PASSWORD  required when startLocalEnvironment=true - SA password for the SQL Server container
+#   BASE_URL           required when startLocalEnvironment=false - URL of an already deployed API
+#   DB_CONNECTION      required when startLocalEnvironment=false - connection string of that API's SQL Server
+
+trigger:
+  branches:
+    include: [main]
+
+pr:
+  branches:
+    include: [main]
+
+parameters:
+  - name: startLocalEnvironment
+    displayName: Start SQL Server + API on the agent (uncheck to test a deployed environment)
+    type: boolean
+    default: true
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  REPORTS_DIR: $(System.DefaultWorkingDirectory)/reports
+  LOCAL_BASE_URL: http://localhost:5080
+
+jobs:
+  - job: api_tests
+    displayName: API tests (Newman)
+    timeoutInMinutes: 20
+    steps:
+      - checkout: self
+
+      - task: NodeTool@0
+        displayName: Install Node.js 20
+        inputs:
+          versionSpec: 20.x
+
+      - ${{ if eq(parameters.startLocalEnvironment, true) }}:
+          - task: UseDotNet@2
+            displayName: Install .NET 8 SDK
+            inputs:
+              packageType: sdk
+              version: 8.0.x
+
+      - script: npm ci
+        displayName: Install Newman and test dependencies
+
+      - bash: |
+          set -euo pipefail
+          missing() { [ -z "${1:-}" ] || [[ "$1" == '$('* ]]; }
+          if missing "$API_KEY"; then echo "##vso[task.logissue type=error]Pipeline variable API_KEY is not set."; exit 1; fi
+          if [ "$START_LOCAL" = "True" ]; then
+            if missing "$MSSQL_SA_PASSWORD"; then echo "##vso[task.logissue type=error]Pipeline variable MSSQL_SA_PASSWORD is not set."; exit 1; fi
+            base_url="$LOCAL_BASE_URL"
+            db_connection="Server=localhost,1433;Database=TrackerPositions;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True"
+          else
+            if missing "$REMOTE_BASE_URL" || missing "$REMOTE_DB_CONNECTION"; then
+              echo "##vso[task.logissue type=error]BASE_URL and DB_CONNECTION must be set when startLocalEnvironment=false."; exit 1
+            fi
+            base_url="$REMOTE_BASE_URL"
+            db_connection="$REMOTE_DB_CONNECTION"
+          fi
+          echo "##vso[task.setvariable variable=TEST_BASE_URL]$base_url"
+          echo "##vso[task.setvariable variable=TEST_DB_CONNECTION;issecret=true]$db_connection"
+          echo "Testing against $base_url"
+        displayName: Resolve test configuration
+        env:
+          START_LOCAL: ${{ parameters.startLocalEnvironment }}
+          API_KEY: $(API_KEY)
+          MSSQL_SA_PASSWORD: $(MSSQL_SA_PASSWORD)
+          REMOTE_BASE_URL: $(BASE_URL)
+          REMOTE_DB_CONNECTION: $(DB_CONNECTION)
+
+      - ${{ if eq(parameters.startLocalEnvironment, true) }}:
+          - script: docker compose up -d --wait sqlserver
+            displayName: Start SQL Server container
+            env:
+              MSSQL_SA_PASSWORD: $(MSSQL_SA_PASSWORD)
+
+      - script: npm run db:schema
+        displayName: Apply database schema
+        env:
+          DB_CONNECTION: $(TEST_DB_CONNECTION)
+
+      - ${{ if eq(parameters.startLocalEnvironment, true) }}:
+          - bash: |
+              set -euo pipefail
+              mkdir -p "$REPORTS_DIR"
+              dotnet publish api/Tracker.Positions.Api -c Release -o "$(Agent.TempDirectory)/api" --nologo
+              # Background processes live until the end of the job, so the API stays up for the test step.
+              nohup dotnet "$(Agent.TempDirectory)/api/Tracker.Positions.Api.dll" --urls "$LOCAL_BASE_URL" > "$REPORTS_DIR/api.log" 2>&1 &
+              for i in $(seq 1 60); do
+                if curl -fsS "$LOCAL_BASE_URL/health" > /dev/null; then echo "API is healthy"; exit 0; fi
+                sleep 1
+              done
+              echo "##vso[task.logissue type=error]API did not become healthy"; cat "$REPORTS_DIR/api.log"; exit 1
+            displayName: Build and start the API
+            env:
+              API_KEY: $(API_KEY)
+              DB_CONNECTION: $(TEST_DB_CONNECTION)
+
+      # Seeds SQL data, runs Newman (cli + JUnit + HTML), cleans up. Non-zero exit on any failed assertion.
+      - script: npm test
+        displayName: Run API tests (seed -> Newman -> cleanup)
+        env:
+          BASE_URL: $(TEST_BASE_URL)
+          API_KEY: $(API_KEY)
+          DB_CONNECTION: $(TEST_DB_CONNECTION)
+          TEST_RUN_ID: b$(Build.BuildId)
+
+      - task: PublishTestResults@2
+        displayName: Publish JUnit results
+        condition: succeededOrFailed()
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: $(REPORTS_DIR)/junit.xml
+          testRunTitle: Tracker Positions API - Newman
+          failTaskOnFailedTests: true
+
+      - task: PublishPipelineArtifact@1
+        displayName: Publish HTML report and logs
+        condition: always()
+        inputs:
+          targetPath: $(REPORTS_DIR)
+          artifact: api-test-reports-$(System.JobAttempt)
+
+      - ${{ if eq(parameters.startLocalEnvironment, true) }}:
+          - script: docker compose down -v
+            displayName: Stop SQL Server container
+            condition: always()
