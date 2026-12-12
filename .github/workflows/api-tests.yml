@@ -1,0 +1,102 @@
+# GitHub Actions copy of azure-pipelines.yml: the same steps on a GitHub-hosted Ubuntu runner.
+# azure-pipelines.yml is the deliverable; this workflow shows the same steps pass on a hosted agent.
+#
+# No secrets are needed: SQL Server and the API only live inside the job, so the job generates
+# throwaway credentials. Set the API_KEY / MSSQL_SA_PASSWORD repository secrets to use your own.
+
+name: API tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  checks: write
+
+jobs:
+  api_tests:
+    name: API tests (Newman)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      REPORTS_DIR: ${{ github.workspace }}/reports
+      BASE_URL: http://localhost:5080
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+          cache: npm
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install Newman and test dependencies
+        run: npm ci
+
+      - name: Resolve test configuration
+        env:
+          SECRET_API_KEY: ${{ secrets.API_KEY }}
+          SECRET_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
+        run: |
+          set -euo pipefail
+          api_key="${SECRET_API_KEY:-ci-$(openssl rand -hex 16)}"
+          sa_password="${SECRET_SA_PASSWORD:-Ci-$(openssl rand -hex 12)}"
+          echo "::add-mask::$api_key"
+          echo "::add-mask::$sa_password"
+          {
+            echo "API_KEY=$api_key"
+            echo "MSSQL_SA_PASSWORD=$sa_password"
+            echo "DB_CONNECTION=Server=localhost,1433;Database=TrackerPositions;User Id=sa;Password=$sa_password;TrustServerCertificate=True"
+          } >> "$GITHUB_ENV"
+          echo "Testing against $BASE_URL"
+
+      - name: Start SQL Server container
+        run: docker compose up -d --wait sqlserver
+
+      - name: Apply database schema
+        run: npm run db:schema
+
+      - name: Build and start the API
+        run: |
+          set -euo pipefail
+          mkdir -p "$REPORTS_DIR"
+          dotnet publish api/Tracker.Positions.Api -c Release -o "$RUNNER_TEMP/api" --nologo
+          nohup dotnet "$RUNNER_TEMP/api/Tracker.Positions.Api.dll" --urls "$BASE_URL" > "$REPORTS_DIR/api.log" 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS "$BASE_URL/health" > /dev/null; then echo "API is healthy"; exit 0; fi
+            sleep 1
+          done
+          echo "::error::API did not become healthy"; cat "$REPORTS_DIR/api.log"; exit 1
+
+      # Seeds SQL data, runs Newman (main suite + data-driven boundaries), cleans up. Non-zero exit on any failed assertion.
+      - name: Run API tests (seed -> Newman -> cleanup)
+        run: npm test
+        env:
+          TEST_RUN_ID: gh${{ github.run_id }}
+
+      - name: Publish JUnit results
+        if: success() || failure()
+        uses: mikepenz/action-junit-report@v5
+        with:
+          report_paths: reports/junit*.xml
+          check_name: Newman JUnit results
+          detailed_summary: true
+          include_passed: false
+
+      - name: Upload HTML reports and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-test-reports-${{ github.run_attempt }}
+          path: reports/
+
+      - name: Stop SQL Server container
+        if: always()
+        run: docker compose down -v
