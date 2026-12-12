@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Tracker Positions API",
-    "description": "Automated API tests for the Tracker telematics Positions API (POST /positions, GET /positions/{id}, OData queries on GET /positions).\n\nVariables: `baseUrl`, `apiKey` and `runId` are supplied by the environment / Newman at runtime. Seed data (D-SEED-*) is inserted into SQL Server by scripts/run-tests.js before the run and removed afterwards; positions created by the tests use the `T-{{runId}}-` prefix and are cleaned up the same way.",
+    "description": "Automated API tests for the Tracker telematics Positions API (POST /positions, GET /positions/{id}, OData queries on GET /positions).\n\nVariables: `baseUrl`, `apiKey` and `runId` are supplied by the environment / Newman at runtime. Seed data (D-SEED-*) is inserted into SQL Server by scripts/run-tests.js before the run and removed afterwards; positions created by the tests use the `T-{{runId}}-` prefix and are cleaned up the same way.\n\nShared helpers (`check`, `seed`, `store`, `testIds`) are defined in the collection-level Tests script and used by every request. Seed expectations come from the `seedPositions` collection variable, which mirrors db/seed.sql. See README \"Adding or changing tests\".",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -42,6 +42,106 @@
       "script": {
         "type": "text/javascript",
         "exec": [
+          "// ---- Shared helpers ----------------------------------------------------------------",
+          "// Each request's test script starts with:  const { check, seed, store, testIds } = helpers(pm);",
+          "// pm is passed in so assertions and variable writes use that request's own sandbox.",
+          "// seed: expectations derived from the seedPositions collection variable (mirror of db/seed.sql).",
+          "helpers = (pm) => {",
+          "    const seed = {",
+          "        positions: JSON.parse(pm.collectionVariables.get('seedPositions')),",
+          "        all: () => true,",
+          "        device: (deviceId) => (p) => p.deviceId === deviceId,",
+          "        between: (from, to) => (p) => Date.parse(p.occurredAt) >= Date.parse(from) && Date.parse(p.occurredAt) <= Date.parse(to),",
+          "        and: (...predicates) => (p) => predicates.every((f) => f(p)),",
+          "        // Ids of matching seed positions sorted by occurredAt ('asc' or 'desc').",
+          "        ids(predicate = seed.all, direction = 'asc') {",
+          "            const sign = direction === 'desc' ? -1 : 1;",
+          "            return seed.positions.filter(predicate)",
+          "                .sort((a, b) => sign * (Date.parse(a.occurredAt) - Date.parse(b.occurredAt)))",
+          "                .map((p) => p.id);",
+          "        },",
+          "        row: (id) => seed.positions.find((p) => p.id === id),",
+          "    };",
+          "",
+          "    // store: JSON values shared between requests (collection variables).",
+          "    const store = {",
+          "        get: (key) => JSON.parse(pm.collectionVariables.get(key)),",
+          "        set: (key, value) => pm.collectionVariables.set(key, JSON.stringify(value)),",
+          "        push: (key, value) => store.set(key, [...store.get(key), value]),",
+          "    };",
+          "",
+          "    // Resolves ids of positions created by this run, e.g. testIds('int-1') -> ['T-<runId>-int-1'].",
+          "    const testIds = (...suffixes) => suffixes.map((s) => pm.variables.replaceIn('T-{{runId}}-' + s));",
+          "",
+          "    const check = {",
+          "        status: (code) => pm.test('Status code is ' + code, () => pm.response.to.have.status(code)),",
+          "        schema: (name) => pm.test('Body matches the ' + name + ' schema', () => {",
+          "            pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get(name + 'Schema')));",
+          "        }),",
+          "        // Error responses: status code + RFC 7807 problem details.",
+          "        problem(code) {",
+          "            check.status(code);",
+          "            check.schema('problem');",
+          "            pm.test('Problem status is ' + code, () => pm.expect(pm.response.json().status).to.eql(code));",
+          "        },",
+          "        validation(...fields) {",
+          "            check.problem(400);",
+          "            pm.test('Validation errors reported for: ' + fields.join(', '), () => {",
+          "                const errors = pm.response.json().errors || {};",
+          "                fields.forEach((f) => pm.expect(errors, 'errors.' + f).to.have.property(f));",
+          "            });",
+          "        },",
+          "        odataError(pattern) {",
+          "            check.problem(400);",
+          "            pm.test('Error explains the invalid query', () => pm.expect(pm.response.json().detail).to.match(pattern));",
+          "        },",
+          "        // Successful OData query responses.",
+          "        collection() {",
+          "            check.status(200);",
+          "            check.schema('collection');",
+          "        },",
+          "        ids: (expected) => pm.test('Returns exactly ids: ' + (expected.join(', ') || '(none)'), () => {",
+          "            pm.expect(pm.response.json().value.map((p) => p.id)).to.have.members(expected);",
+          "        }),",
+          "        idsInOrder: (expected) => pm.test('Returns ids in order: ' + expected.join(', '), () => {",
+          "            pm.expect(pm.response.json().value.map((p) => p.id)).to.eql(expected);",
+          "        }),",
+          "        length: (n) => pm.test('Returns ' + n + ' item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(n)),",
+          "        count: (n) => pm.test('@odata.count is ' + n, () => pm.expect(pm.response.json()['@odata.count']).to.eql(n)),",
+          "        countMatchesLength: () => pm.test('@odata.count equals the number of items returned', () => {",
+          "            const body = pm.response.json();",
+          "            pm.expect(body['@odata.count']).to.eql(body.value.length);",
+          "        }),",
+          "        noCount: () => pm.test('@odata.count is not returned', () => pm.expect(pm.response.json()).to.not.have.property('@odata.count')),",
+          "        every: (description, predicate) => pm.test('Every item: ' + description, () => {",
+          "            pm.response.json().value.forEach((p) => pm.expect(predicate(p), p.id).to.be.true);",
+          "        }),",
+          "        sorted: (direction) => pm.test('Items are sorted by occurredAt ' + direction, () => {",
+          "            const times = pm.response.json().value.map((p) => Date.parse(p.occurredAt));",
+          "            const sorted = [...times].sort((a, b) => (direction === 'desc' ? b - a : a - b));",
+          "            pm.expect(times).to.eql(sorted);",
+          "        }),",
+          "        // Single positions.",
+          "        equals: (description, expected) => pm.test(description, () => pm.expect(pm.response.json()).to.eql(expected)),",
+          "        matchesSeed: (id) => check.equals('Values match seed row ' + id, seed.row(id)),",
+          "        sentBody: () => JSON.parse(pm.variables.replaceIn(pm.request.body.raw)),",
+          "        echoesRequest: () => pm.test('Response echoes the submitted position', () => {",
+          "            const sent = check.sentBody();",
+          "            const body = pm.response.json();",
+          "            ['id', 'deviceId', 'latitude', 'longitude'].forEach((k) => pm.expect(body[k], k).to.eql(sent[k]));",
+          "            pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
+          "            pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
+          "            pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
+          "        }),",
+          "        location: () => pm.test('Location header points to the new resource', () => {",
+          "            pm.expect(pm.response.headers.get('Location')).to.eql('/positions/' + encodeURIComponent(pm.response.json().id));",
+          "        }),",
+          "    };",
+          "",
+          "    return { check, seed, store, testIds };",
+          "};",
+          "",
+          "// ---- Checks applied to every request ------------------------------------------------",
           "pm.test('Response time is below ' + pm.variables.get('maxResponseTimeMs') + ' ms', () => {",
           "    pm.expect(pm.response.responseTime).to.be.below(Number(pm.variables.get('maxResponseTimeMs')));",
           "});",
@@ -56,6 +156,10 @@
     {
       "key": "maxResponseTimeMs",
       "value": "2000"
+    },
+    {
+      "key": "seedPositions",
+      "value": "[\n  {\"id\":\"seed-alpha-01\",\"deviceId\":\"D-SEED-ALPHA\",\"occurredAt\":\"2025-01-15T06:00:00Z\",\"latitude\":-33.9249,\"longitude\":18.4241,\"speedKph\":0,\"headingDeg\":0},\n  {\"id\":\"seed-alpha-02\",\"deviceId\":\"D-SEED-ALPHA\",\"occurredAt\":\"2025-01-15T08:15:00Z\",\"latitude\":-33.93,\"longitude\":18.43,\"speedKph\":42.5,\"headingDeg\":45},\n  {\"id\":\"seed-alpha-03\",\"deviceId\":\"D-SEED-ALPHA\",\"occurredAt\":\"2025-01-15T12:34:56Z\",\"latitude\":-33.94,\"longitude\":18.44,\"speedKph\":60.5,\"headingDeg\":90},\n  {\"id\":\"seed-alpha-04\",\"deviceId\":\"D-SEED-ALPHA\",\"occurredAt\":\"2025-01-15T18:45:00Z\",\"latitude\":-33.95,\"longitude\":18.45,\"speedKph\":80,\"headingDeg\":180},\n  {\"id\":\"seed-alpha-05\",\"deviceId\":\"D-SEED-ALPHA\",\"occurredAt\":\"2025-01-15T23:59:59Z\",\"latitude\":-33.96,\"longitude\":18.46,\"speedKph\":15.25,\"headingDeg\":270},\n  {\"id\":\"seed-alpha-06\",\"deviceId\":\"D-SEED-ALPHA\",\"occurredAt\":\"2025-01-16T00:00:00Z\",\"latitude\":-33.97,\"longitude\":18.47,\"speedKph\":30,\"headingDeg\":359},\n  {\"id\":\"seed-bravo-01\",\"deviceId\":\"D-SEED-BRAVO\",\"occurredAt\":\"2025-01-15T09:00:00Z\",\"latitude\":-26.2041,\"longitude\":28.0473,\"speedKph\":55,\"headingDeg\":10},\n  {\"id\":\"seed-bravo-02\",\"deviceId\":\"D-SEED-BRAVO\",\"occurredAt\":\"2025-01-15T10:00:00Z\",\"latitude\":-26.21,\"longitude\":28.05,\"speedKph\":65,\"headingDeg\":20},\n  {\"id\":\"seed-bravo-03\",\"deviceId\":\"D-SEED-BRAVO\",\"occurredAt\":\"2025-01-15T11:00:00Z\",\"latitude\":-26.22,\"longitude\":28.06,\"speedKph\":75,\"headingDeg\":30},\n  {\"id\":\"seed-charlie-01\",\"deviceId\":\"D-SEED-CHARLIE\",\"occurredAt\":\"2025-01-14T07:00:00Z\",\"latitude\":-29.8587,\"longitude\":31.0218,\"speedKph\":20,\"headingDeg\":100},\n  {\"id\":\"seed-charlie-02\",\"deviceId\":\"D-SEED-CHARLIE\",\"occurredAt\":\"2025-01-14T19:00:00Z\",\"latitude\":-29.86,\"longitude\":31.03,\"speedKph\":25,\"headingDeg\":200}\n]"
     },
     {
       "key": "positionSchema",
@@ -99,7 +203,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(200);",
                   "pm.test('Service reports Healthy', () => pm.expect(pm.response.json().status).to.eql('Healthy'));"
                 ]
               }
@@ -136,11 +241,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 401', () => pm.response.to.have.status(401));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(401);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.problem(401);"
                 ]
               }
             }
@@ -175,11 +277,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 401', () => pm.response.to.have.status(401));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(401);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.problem(401);"
                 ]
               }
             }
@@ -215,11 +314,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 401', () => pm.response.to.have.status(401));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(401);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.problem(401);"
                 ]
               }
             }
@@ -258,11 +354,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 401', () => pm.response.to.have.status(401));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(401);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.problem(401);"
                 ]
               }
             }
@@ -290,11 +383,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 404', () => pm.response.to.have.status(404));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(404);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.problem(404);"
                 ]
               }
             }
@@ -330,7 +420,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(200);"
                 ]
               }
             }
@@ -372,23 +463,12 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
-                  "pm.test('Body matches the position schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('positionSchema')));",
-                  "});",
-                  "pm.test('Response echoes the submitted position', () => {",
-                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
-                  "    const body = pm.response.json();",
-                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
-                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
-                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
-                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
-                  "});",
-                  "pm.test('Location header points to the new resource', () => {",
-                  "    const id = pm.response.json().id;",
-                  "    pm.expect(pm.response.headers.get('Location')).to.eql('/positions/' + encodeURIComponent(id));",
-                  "});",
-                  "pm.collectionVariables.set('createdPosition', JSON.stringify(pm.response.json()));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(201);",
+                  "check.schema('position');",
+                  "check.echoesRequest();",
+                  "check.location();",
+                  "store.set('createdPosition', pm.response.json());"
                 ]
               }
             }
@@ -416,13 +496,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the position schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('positionSchema')));",
-                  "});",
-                  "pm.test('Stored position equals the created position', () => {",
-                  "    pm.expect(pm.response.json()).to.eql(JSON.parse(pm.collectionVariables.get('createdPosition')));",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(200);",
+                  "check.schema('position');",
+                  "check.equals('Stored position equals the created position', store.get('createdPosition'));"
                 ]
               }
             }
@@ -458,18 +535,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
-                  "pm.test('Body matches the position schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('positionSchema')));",
-                  "});",
-                  "pm.test('Response echoes the submitted position', () => {",
-                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
-                  "    const body = pm.response.json();",
-                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
-                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
-                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
-                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(201);",
+                  "check.schema('position');",
+                  "check.echoesRequest();"
                 ]
               }
             }
@@ -505,18 +574,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
-                  "pm.test('Body matches the position schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('positionSchema')));",
-                  "});",
-                  "pm.test('Response echoes the submitted position', () => {",
-                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
-                  "    const body = pm.response.json();",
-                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
-                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
-                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
-                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
-                  "});",
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(201);",
+                  "check.schema('position');",
+                  "check.echoesRequest();",
                   "pm.test('occurredAt is returned in UTC', () => pm.expect(pm.response.json().occurredAt).to.eql('2025-01-15T12:34:56Z'));"
                 ]
               }
@@ -553,15 +614,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
-                  "pm.test('Response echoes the submitted position', () => {",
-                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
-                  "    const body = pm.response.json();",
-                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
-                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
-                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
-                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
-                  "});",
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(201);",
+                  "check.schema('position');",
+                  "check.echoesRequest();",
                   "pm.test('Milliseconds are preserved', () => pm.expect(pm.response.json().occurredAt).to.eql('2025-01-15T12:34:56.789Z'));"
                 ]
               }
@@ -598,15 +654,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
-                  "pm.test('Response echoes the submitted position', () => {",
-                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
-                  "    const body = pm.response.json();",
-                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
-                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
-                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
-                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(201);",
+                  "check.schema('position');",
+                  "check.echoesRequest();"
                 ]
               }
             }
@@ -642,15 +693,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
-                  "pm.test('Response echoes the submitted position', () => {",
-                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
-                  "    const body = pm.response.json();",
-                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
-                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
-                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
-                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(201);",
+                  "check.schema('position');",
+                  "check.echoesRequest();"
                 ]
               }
             }
@@ -692,15 +738,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: latitude', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.latitude').to.have.property('latitude');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('latitude');"
                 ]
               }
             }
@@ -736,15 +775,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: latitude', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.latitude').to.have.property('latitude');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('latitude');"
                 ]
               }
             }
@@ -780,15 +812,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: longitude', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.longitude').to.have.property('longitude');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('longitude');"
                 ]
               }
             }
@@ -824,15 +849,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: longitude', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.longitude').to.have.property('longitude');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('longitude');"
                 ]
               }
             }
@@ -868,15 +886,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: latitude', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.latitude').to.have.property('latitude');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('latitude');"
                 ]
               }
             }
@@ -912,15 +923,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: id', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.id').to.have.property('id');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('id');"
                 ]
               }
             }
@@ -956,15 +960,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: deviceId', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.deviceId').to.have.property('deviceId');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('deviceId');"
                 ]
               }
             }
@@ -1000,15 +997,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: occurredAt', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.occurredAt').to.have.property('occurredAt');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('occurredAt');"
                 ]
               }
             }
@@ -1044,15 +1034,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: occurredAt', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.occurredAt').to.have.property('occurredAt');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('occurredAt');"
                 ]
               }
             }
@@ -1088,15 +1071,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: occurredAt', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.occurredAt').to.have.property('occurredAt');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('occurredAt');"
                 ]
               }
             }
@@ -1132,15 +1108,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: occurredAt', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.occurredAt').to.have.property('occurredAt');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('occurredAt');"
                 ]
               }
             }
@@ -1176,15 +1145,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: speedKph', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.speedKph').to.have.property('speedKph');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('speedKph');"
                 ]
               }
             }
@@ -1220,15 +1182,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: headingDeg', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.headingDeg').to.have.property('headingDeg');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('headingDeg');"
                 ]
               }
             }
@@ -1264,15 +1219,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: id', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.id').to.have.property('id');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('id');"
                 ]
               }
             }
@@ -1308,19 +1256,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: id, deviceId, occurredAt, latitude, longitude', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.id').to.have.property('id');",
-                  "    pm.expect(errors, 'errors.deviceId').to.have.property('deviceId');",
-                  "    pm.expect(errors, 'errors.occurredAt').to.have.property('occurredAt');",
-                  "    pm.expect(errors, 'errors.latitude').to.have.property('latitude');",
-                  "    pm.expect(errors, 'errors.longitude').to.have.property('longitude');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('id', 'deviceId', 'occurredAt', 'latitude', 'longitude');"
                 ]
               }
             }
@@ -1356,15 +1293,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Validation errors reported for: body', () => {",
-                  "    const errors = pm.response.json().errors || {};",
-                  "    pm.expect(errors, 'errors.body').to.have.property('body');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.validation('body');"
                 ]
               }
             }
@@ -1400,11 +1330,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 415', () => pm.response.to.have.status(415));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(415);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.problem(415);"
                 ]
               }
             }
@@ -1440,11 +1367,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 409', () => pm.response.to.have.status(409));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(409);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.problem(409);"
                 ]
               }
             }
@@ -1472,11 +1396,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 404', () => pm.response.to.have.status(404));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(404);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.problem(404);"
                 ]
               }
             }
@@ -1504,10 +1425,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Original values are unchanged', () => {",
-                  "    pm.expect(pm.response.json()).to.eql(JSON.parse(pm.collectionVariables.get('createdPosition')));",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(200);",
+                  "check.equals('Original values are unchanged', store.get('createdPosition'));"
                 ]
               }
             }
@@ -1541,16 +1461,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the position schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('positionSchema')));",
-                  "});",
-                  "pm.test('Values match the SQL seed row', () => {",
-                  "    pm.expect(pm.response.json()).to.eql({",
-                  "        id: 'seed-alpha-03', deviceId: 'D-SEED-ALPHA', occurredAt: '2025-01-15T12:34:56Z',",
-                  "        latitude: -33.94, longitude: 18.44, speedKph: 60.5, headingDeg: 90",
-                  "    });",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(200);",
+                  "check.schema('position');",
+                  "check.matchesSeed('seed-alpha-03');"
                 ]
               }
             }
@@ -1578,11 +1492,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 404', () => pm.response.to.have.status(404));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(404);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.problem(404);"
                 ]
               }
             }
@@ -1610,11 +1521,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 404', () => pm.response.to.have.status(404));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(404);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.problem(404);"
                 ]
               }
             }
@@ -1653,16 +1561,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns exactly ids: seed-alpha-01, seed-alpha-02, seed-alpha-03, seed-alpha-04, seed-alpha-05, seed-alpha-06', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.have.members([\"seed-alpha-01\",\"seed-alpha-02\",\"seed-alpha-03\",\"seed-alpha-04\",\"seed-alpha-05\",\"seed-alpha-06\"]);",
-                  "});",
-                  "pm.test('Every item: deviceId is D-SEED-ALPHA', () => {",
-                  "    pm.response.json().value.forEach(p => pm.expect(p.deviceId === 'D-SEED-ALPHA', p.id).to.be.true);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.ids(seed.ids(alpha));",
+                  "check.every('deviceId is D-SEED-ALPHA', alpha);"
                 ]
               }
             }
@@ -1695,11 +1598,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns 0 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(0));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.length(0);"
                 ]
               }
             }
@@ -1732,17 +1633,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns 8 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(8));",
-                  "pm.test('Every item: occurredAt within 2025-01-15', () => {",
-                  "    pm.response.json().value.forEach(p => pm.expect(p.occurredAt >= '2025-01-15T00:00:00Z' && p.occurredAt <= '2025-01-15T23:59:59Z', p.id).to.be.true);",
-                  "});",
-                  "pm.test('Every item: device is ALPHA or BRAVO', () => {",
-                  "    pm.response.json().value.forEach(p => pm.expect(['D-SEED-ALPHA', 'D-SEED-BRAVO'].includes(p.deviceId), p.id).to.be.true);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const day15 = seed.between('2025-01-15T00:00:00Z', '2025-01-15T23:59:59Z');",
+                  "check.ids(seed.ids(day15));",
+                  "check.every('occurredAt within 2025-01-15', day15);"
                 ]
               }
             }
@@ -1775,13 +1670,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns exactly ids: seed-alpha-05, seed-alpha-06', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.have.members([\"seed-alpha-05\",\"seed-alpha-06\"]);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.ids(seed.ids(seed.and(alpha, seed.between('2025-01-15T23:59:59Z', '2025-01-16T00:00:00Z'))));"
                 ]
               }
             }
@@ -1814,11 +1706,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns 8 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(8));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const day15 = seed.between('2025-01-15T00:00:00Z', '2025-01-15T23:59:59Z');",
+                  "check.ids(seed.ids(day15));"
                 ]
               }
             }
@@ -1851,13 +1742,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns exactly ids: seed-alpha-03', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.have.members([\"seed-alpha-03\"]);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.ids(seed.ids(seed.and(alpha, seed.between('2025-01-15T14:34:56+02:00', '2025-01-15T14:34:56+02:00'))));"
                 ]
               }
             }
@@ -1902,19 +1790,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('@odata.count is 5', () => pm.expect(pm.response.json()['@odata.count']).to.eql(5));",
-                  "pm.test('Returns ids in order: seed-alpha-05, seed-alpha-04, seed-alpha-03, seed-alpha-02, seed-alpha-01', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([\"seed-alpha-05\",\"seed-alpha-04\",\"seed-alpha-03\",\"seed-alpha-02\",\"seed-alpha-01\"]);",
-                  "});",
-                  "pm.test('Items are sorted by occurredAt desc', () => {",
-                  "    const times = pm.response.json().value.map(p => Date.parse(p.occurredAt));",
-                  "    const sorted = [...times].sort((a, b) => b - a);",
-                  "    pm.expect(times).to.eql(sorted);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "const day15 = seed.between('2025-01-15T00:00:00Z', '2025-01-15T23:59:59Z');",
+                  "const expected = seed.ids(seed.and(alpha, day15), 'desc');",
+                  "check.count(expected.length);",
+                  "check.idsInOrder(expected);",
+                  "check.sorted('desc');"
                 ]
               }
             }
@@ -1951,15 +1834,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('@odata.count is 5', () => pm.expect(pm.response.json()['@odata.count']).to.eql(5));",
-                  "pm.test('@odata.count equals the number of items returned', () => {",
-                  "    const body = pm.response.json();",
-                  "    pm.expect(body['@odata.count']).to.eql(body.value.length);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.ids(seed.ids((p) => ['D-SEED-BRAVO', 'D-SEED-CHARLIE'].includes(p.deviceId)));",
+                  "check.countMatchesLength();"
                 ]
               }
             }
@@ -1992,11 +1870,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns 0 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(0));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.length(0);"
                 ]
               }
             }
@@ -2039,18 +1915,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('@odata.count is 11', () => pm.expect(pm.response.json()['@odata.count']).to.eql(11));",
-                  "pm.test('@odata.count equals the number of items returned', () => {",
-                  "    const body = pm.response.json();",
-                  "    pm.expect(body['@odata.count']).to.eql(body.value.length);",
-                  "});",
-                  "pm.test('Every item: deviceId starts with \\'D-SEED-\\'', () => {",
-                  "    pm.response.json().value.forEach(p => pm.expect(p.deviceId.startsWith('D-SEED-'), p.id).to.be.true);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.count(seed.positions.length);",
+                  "check.countMatchesLength();",
+                  "check.every(\"deviceId starts with 'D-SEED-'\", (p) => p.deviceId.startsWith('D-SEED-'));"
                 ]
               }
             }
@@ -2083,13 +1952,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns exactly ids: seed-bravo-01, seed-bravo-02, seed-bravo-03', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.have.members([\"seed-bravo-01\",\"seed-bravo-02\",\"seed-bravo-03\"]);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.ids(seed.ids((p) => p.deviceId.includes('BRAV')));"
                 ]
               }
             }
@@ -2122,11 +1987,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns 0 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(0));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.length(0);"
                 ]
               }
             }
@@ -2159,13 +2022,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns exactly ids: seed-charlie-01', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.have.members([\"seed-charlie-01\"]);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.ids(seed.ids((p) => p.deviceId.startsWith('D-SEED-CH') && Date.parse(p.occurredAt) < Date.parse('2025-01-14T12:00:00Z')));"
                 ]
               }
             }
@@ -2208,18 +2067,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns ids in order: seed-alpha-01, seed-alpha-02, seed-alpha-03, seed-alpha-04, seed-alpha-05, seed-alpha-06', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([\"seed-alpha-01\",\"seed-alpha-02\",\"seed-alpha-03\",\"seed-alpha-04\",\"seed-alpha-05\",\"seed-alpha-06\"]);",
-                  "});",
-                  "pm.test('Items are sorted by occurredAt asc', () => {",
-                  "    const times = pm.response.json().value.map(p => Date.parse(p.occurredAt));",
-                  "    const sorted = [...times].sort((a, b) => a - b);",
-                  "    pm.expect(times).to.eql(sorted);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.idsInOrder(seed.ids(alpha, 'asc'));",
+                  "check.sorted('asc');"
                 ]
               }
             }
@@ -2256,18 +2108,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns ids in order: seed-alpha-06, seed-alpha-05, seed-alpha-04, seed-alpha-03, seed-alpha-02, seed-alpha-01', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([\"seed-alpha-06\",\"seed-alpha-05\",\"seed-alpha-04\",\"seed-alpha-03\",\"seed-alpha-02\",\"seed-alpha-01\"]);",
-                  "});",
-                  "pm.test('Items are sorted by occurredAt desc', () => {",
-                  "    const times = pm.response.json().value.map(p => Date.parse(p.occurredAt));",
-                  "    const sorted = [...times].sort((a, b) => b - a);",
-                  "    pm.expect(times).to.eql(sorted);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.idsInOrder(seed.ids(alpha, 'desc'));",
+                  "check.sorted('desc');"
                 ]
               }
             }
@@ -2304,13 +2149,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns ids in order: seed-alpha-01, seed-alpha-02, seed-alpha-03, seed-alpha-04, seed-alpha-05, seed-alpha-06', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([\"seed-alpha-01\",\"seed-alpha-02\",\"seed-alpha-03\",\"seed-alpha-04\",\"seed-alpha-05\",\"seed-alpha-06\"]);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.idsInOrder(seed.ids(alpha, 'asc'));"
                 ]
               }
             }
@@ -2347,21 +2189,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns 11 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(11));",
-                  "pm.test('Items are sorted by occurredAt desc', () => {",
-                  "    const times = pm.response.json().value.map(p => Date.parse(p.occurredAt));",
-                  "    const sorted = [...times].sort((a, b) => b - a);",
-                  "    pm.expect(times).to.eql(sorted);",
-                  "});",
-                  "pm.test('Newest and oldest seed rows are at the ends', () => {",
-                  "    const ids = pm.response.json().value.map(p => p.id);",
-                  "    pm.expect(ids[0]).to.eql('seed-alpha-06');",
-                  "    pm.expect(ids[ids.length - 1]).to.eql('seed-charlie-01');",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.idsInOrder(seed.ids(seed.all, 'desc'));",
+                  "check.sorted('desc');"
                 ]
               }
             }
@@ -2408,13 +2239,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns ids in order: seed-alpha-06', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([\"seed-alpha-06\"]);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.idsInOrder(seed.ids(alpha, 'desc').slice(0, 1));"
                 ]
               }
             }
@@ -2455,13 +2283,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns ids in order: seed-alpha-01, seed-alpha-02, seed-alpha-03', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([\"seed-alpha-01\",\"seed-alpha-02\",\"seed-alpha-03\"]);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.idsInOrder(seed.ids(alpha, 'asc').slice(0, 3));"
                 ]
               }
             }
@@ -2502,12 +2327,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns 0 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(0));",
-                  "pm.test('@odata.count is 6', () => pm.expect(pm.response.json()['@odata.count']).to.eql(6));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.length(0);",
+                  "check.count(seed.ids(alpha).length);"
                 ]
               }
             }
@@ -2544,11 +2368,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns 6 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(6));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.ids(seed.ids(alpha));"
                 ]
               }
             }
@@ -2585,11 +2408,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Returns 11 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(11));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.ids(seed.ids());"
                 ]
               }
             }
@@ -2622,14 +2443,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/limit of .1000./i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/limit of .1000./i);"
                 ]
               }
             }
@@ -2662,14 +2477,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/non-negative integer/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/non-negative integer/i);"
                 ]
               }
             }
@@ -2702,14 +2511,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/non-negative integer/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/non-negative integer/i);"
                 ]
               }
             }
@@ -2752,15 +2555,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('@odata.count is 6', () => pm.expect(pm.response.json()['@odata.count']).to.eql(6));",
-                  "pm.test('@odata.count equals the number of items returned', () => {",
-                  "    const body = pm.response.json();",
-                  "    pm.expect(body['@odata.count']).to.eql(body.value.length);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.count(seed.ids(alpha).length);",
+                  "check.countMatchesLength();"
                 ]
               }
             }
@@ -2801,12 +2600,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('@odata.count is 6', () => pm.expect(pm.response.json()['@odata.count']).to.eql(6));",
-                  "pm.test('Returns 2 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(2));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.count(seed.ids(alpha).length);",
+                  "check.length(2);"
                 ]
               }
             }
@@ -2839,13 +2637,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('@odata.count >= 11 seeded rows and >= items returned', () => {",
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "pm.test('@odata.count >= seeded rows and >= items returned', () => {",
                   "    const body = pm.response.json();",
-                  "    pm.expect(body['@odata.count']).to.be.at.least(11);",
+                  "    pm.expect(body['@odata.count']).to.be.at.least(seed.positions.length);",
                   "    pm.expect(body['@odata.count']).to.be.at.least(body.value.length);",
                   "});"
                 ]
@@ -2884,11 +2680,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('@odata.count is not returned', () => pm.expect(pm.response.json()).to.not.have.property('@odata.count'));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.noCount();"
                 ]
               }
             }
@@ -2921,11 +2715,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('@odata.count is not returned', () => pm.expect(pm.response.json()).to.not.have.property('@odata.count'));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.noCount();"
                 ]
               }
             }
@@ -2958,14 +2750,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/not a valid count option/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/not a valid count option/i);"
                 ]
               }
             }
@@ -3004,14 +2790,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/property named 'foo'/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/property named 'foo'/i);"
                 ]
               }
             }
@@ -3044,14 +2824,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/expression expected/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/expression expected/i);"
                 ]
               }
             }
@@ -3084,14 +2858,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/'endswith' is not allowed/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/'endswith' is not allowed/i);"
                 ]
               }
             }
@@ -3124,14 +2892,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/incompatible types/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/incompatible types/i);"
                 ]
               }
             }
@@ -3164,14 +2926,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/'Add' is not allowed/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/'Add' is not allowed/i);"
                 ]
               }
             }
@@ -3204,14 +2960,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/'latitude' is not allowed/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/'latitude' is not allowed/i);"
                 ]
               }
             }
@@ -3244,14 +2994,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/syntax error/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/syntax error/i);"
                 ]
               }
             }
@@ -3284,14 +3028,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/'Skip' is not allowed/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/'Skip' is not allowed/i);"
                 ]
               }
             }
@@ -3324,14 +3062,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/'Select' is not allowed/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/'Select' is not allowed/i);"
                 ]
               }
             }
@@ -3364,14 +3096,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
-                  "pm.test('Body is RFC 7807 problem details', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('problemSchema')));",
-                  "    pm.expect(pm.response.json().status).to.eql(400);",
-                  "});",
-                  "pm.test('Error explains the invalid query', () => {",
-                  "    pm.expect(pm.response.json().detail).to.match(/'\\$foo'/i);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.odataError(/'\\$foo'/i);"
                 ]
               }
             }
@@ -3413,17 +3139,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
-                  "pm.test('Response echoes the submitted position', () => {",
-                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
-                  "    const body = pm.response.json();",
-                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
-                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
-                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
-                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
-                  "});",
-                  "const created = [JSON.parse(pm.variables.replaceIn(pm.request.body.raw))];",
-                  "pm.collectionVariables.set('integrityPositions', JSON.stringify(created));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(201);",
+                  "check.echoesRequest();",
+                  "store.set('integrityPositions', [check.sentBody()]);"
                 ]
               }
             }
@@ -3459,18 +3178,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
-                  "pm.test('Response echoes the submitted position', () => {",
-                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
-                  "    const body = pm.response.json();",
-                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
-                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
-                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
-                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
-                  "});",
-                  "const created = JSON.parse(pm.collectionVariables.get('integrityPositions'));",
-                  "created.push(JSON.parse(pm.variables.replaceIn(pm.request.body.raw)));",
-                  "pm.collectionVariables.set('integrityPositions', JSON.stringify(created));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(201);",
+                  "check.echoesRequest();",
+                  "store.push('integrityPositions', check.sentBody());"
                 ]
               }
             }
@@ -3506,18 +3217,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
-                  "pm.test('Response echoes the submitted position', () => {",
-                  "    const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
-                  "    const body = pm.response.json();",
-                  "    ['id', 'deviceId', 'latitude', 'longitude'].forEach(k => pm.expect(body[k], k).to.eql(sent[k]));",
-                  "    pm.expect(body.speedKph, 'speedKph').to.eql(sent.speedKph ?? null);",
-                  "    pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
-                  "    pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
-                  "});",
-                  "const created = JSON.parse(pm.collectionVariables.get('integrityPositions'));",
-                  "created.push(JSON.parse(pm.variables.replaceIn(pm.request.body.raw)));",
-                  "pm.collectionVariables.set('integrityPositions', JSON.stringify(created));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(201);",
+                  "check.echoesRequest();",
+                  "store.push('integrityPositions', check.sentBody());"
                 ]
               }
             }
@@ -3554,23 +3257,16 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('@odata.count is 3', () => pm.expect(pm.response.json()['@odata.count']).to.eql(3));",
-                  "pm.test('@odata.count equals the number of items returned', () => {",
-                  "    const body = pm.response.json();",
-                  "    pm.expect(body['@odata.count']).to.eql(body.value.length);",
-                  "});",
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const created = store.get('integrityPositions');",
+                  "check.count(created.length);",
+                  "check.ids(created.map((p) => p.id));",
                   "pm.test('Every created position is returned with identical values', () => {",
-                  "    const created = JSON.parse(pm.collectionVariables.get('integrityPositions'));",
-                  "    const byId = Object.fromEntries(pm.response.json().value.map(p => [p.id, p]));",
-                  "    pm.expect(Object.keys(byId)).to.have.members(created.map(p => p.id));",
-                  "    created.forEach(c => {",
-                  "        const r = byId[c.id];",
-                  "        ['deviceId', 'latitude', 'longitude', 'speedKph', 'headingDeg'].forEach(k => pm.expect(r[k], c.id + '.' + k).to.eql(c[k]));",
-                  "        pm.expect(Date.parse(r.occurredAt), c.id + '.occurredAt').to.eql(Date.parse(c.occurredAt));",
+                  "    const byId = Object.fromEntries(pm.response.json().value.map((p) => [p.id, p]));",
+                  "    created.forEach((c) => {",
+                  "        ['deviceId', 'latitude', 'longitude', 'speedKph', 'headingDeg'].forEach((k) => pm.expect(byId[c.id][k], c.id + '.' + k).to.eql(c[k]));",
+                  "        pm.expect(Date.parse(byId[c.id].occurredAt), c.id + '.occurredAt').to.eql(Date.parse(c.occurredAt));",
                   "    });",
                   "});"
                 ]
@@ -3609,19 +3305,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('Items are sorted by occurredAt desc', () => {",
-                  "    const times = pm.response.json().value.map(p => Date.parse(p.occurredAt));",
-                  "    const sorted = [...times].sort((a, b) => b - a);",
-                  "    pm.expect(times).to.eql(sorted);",
-                  "});",
-                  "pm.test('Order is int-2, int-3, int-1', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([pm.variables.replaceIn('T-{{runId}}-int-2'), pm.variables.replaceIn('T-{{runId}}-int-3'), pm.variables.replaceIn('T-{{runId}}-int-1')]);",
-                  "});",
-                  "pm.collectionVariables.set('integrityLatest', JSON.stringify(pm.response.json().value[0]));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.idsInOrder(testIds('int-2', 'int-3', 'int-1'));",
+                  "check.sorted('desc');",
+                  "store.set('integrityLatest', pm.response.json().value[0]);"
                 ]
               }
             }
@@ -3649,10 +3337,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Single read equals the query result', () => {",
-                  "    pm.expect(pm.response.json()).to.eql(JSON.parse(pm.collectionVariables.get('integrityLatest')));",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.status(200);",
+                  "check.equals('Single read equals the query result', store.get('integrityLatest'));"
                 ]
               }
             }
@@ -3697,13 +3384,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('@odata.count is 3', () => pm.expect(pm.response.json()['@odata.count']).to.eql(3));",
-                  "pm.test('Returns 1 item(s)', () => pm.expect(pm.response.json().value).to.have.lengthOf(1));",
-                  "pm.test('Earliest is int-1', () => pm.expect(pm.response.json().value[0].id).to.eql(pm.variables.replaceIn('T-{{runId}}-int-1')));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.count(3);",
+                  "check.idsInOrder(testIds('int-1'));"
                 ]
               }
             }
@@ -3744,14 +3428,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('@odata.count is 2', () => pm.expect(pm.response.json()['@odata.count']).to.eql(2));",
-                  "pm.test('Returns int-3 then int-2', () => {",
-                  "    pm.expect(pm.response.json().value.map(p => p.id)).to.eql([pm.variables.replaceIn('T-{{runId}}-int-3'), pm.variables.replaceIn('T-{{runId}}-int-2')]);",
-                  "});"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "check.count(2);",
+                  "check.idsInOrder(testIds('int-3', 'int-2'));"
                 ]
               }
             }
@@ -3792,11 +3472,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Body matches the OData collection schema', () => {",
-                  "    pm.response.to.have.jsonSchema(JSON.parse(pm.collectionVariables.get('collectionSchema')));",
-                  "});",
-                  "pm.test('@odata.count is 6', () => pm.expect(pm.response.json()['@odata.count']).to.eql(6));"
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.collection();",
+                  "const alpha = seed.device('D-SEED-ALPHA');",
+                  "check.count(seed.ids(alpha).length);"
                 ]
               }
             }

@@ -13,7 +13,7 @@ and trade-offs are in [SOLUTION.md](SOLUTION.md).
 
 | Path | Purpose |
 |---|---|
-| `postman/TrackerPositions.postman_collection.json` | The test suite: 87 requests and about 440 assertions in 12 folders |
+| `postman/TrackerPositions.postman_collection.json` | The test suite: 87 requests and about 480 assertions in 12 folders |
 | `postman/local.postman_environment.json` | Environment template (`baseUrl`, `apiKey`, `runId`) with no secrets |
 | `db/schema.sql` | Idempotent schema (`Devices`, `Positions`) |
 | `db/seed.sql` | Deterministic seed data used by the OData assertions |
@@ -85,6 +85,44 @@ The scripts use sqlcmd-compatible syntax (`GO`, `$(TestRunId)`), so they also wo
 3. Run `npm run db:seed` so the seed data the OData tests expect exists.
 4. Run the collection with the Collection Runner. If `runId` is empty, a collection pre-request script generates one.
 5. Run `npm run db:cleanup` when you are done.
+
+## Adding or changing tests
+
+The Postman collection JSON is the source of truth. Edit it in the Postman app (then export it over
+`postman/TrackerPositions.postman_collection.json`) or by hand.
+
+**Shared helpers.** The collection-level *Tests* script defines `helpers(pm)`. Each request's test script
+starts with one line and then calls the helpers:
+
+```js
+const { check, seed, store, testIds } = helpers(pm);
+check.collection();                               // 200 + OData collection schema
+const alpha = seed.device('D-SEED-ALPHA');
+check.idsInOrder(seed.ids(alpha, 'desc'));        // expected ids come from the seed data
+check.count(seed.ids(alpha).length);
+```
+
+| Helper | Purpose |
+|---|---|
+| `check.status(code)`, `check.schema('position' \| 'collection' \| 'problem')` | Basic response checks |
+| `check.problem(code)`, `check.validation(...fields)`, `check.odataError(/regex/)` | Error responses (RFC 7807) |
+| `check.collection()`, `check.ids()`, `check.idsInOrder()`, `check.count()`, `check.length()`, `check.every()`, `check.sorted()` | OData query responses |
+| `check.echoesRequest()`, `check.location()`, `check.equals()`, `check.matchesSeed(id)` | Single positions |
+| `seed.ids(predicate, 'asc' \| 'desc')`, `seed.device()`, `seed.between()`, `seed.and()`, `seed.row(id)` | Expected results from the seed data |
+| `store.set/get/push(key, value)` | Pass JSON values between requests |
+| `testIds('int-1', ...)` | Resolve ids created by this run (`T-{runId}-...`) |
+
+Response time and JSON content type are checked for every request automatically.
+
+**Changing seed data.** `db/seed.sql` inserts the rows, and the `seedPositions` collection variable holds the
+same rows for assertions. Update both together. Tests derive expected ids, order and counts from
+`seedPositions`, so no individual request needs editing.
+
+**Adding a request.** Put it in the matching folder and keep the ordering rules:
+
+- Requests that create data use ids prefixed `T-{{runId}}-` and device ids prefixed `D-T-{{runId}}-`, so cleanup removes them.
+- Queries that should only see seed data are scoped with `startswith(deviceId,'D-SEED-')` or a seed device id.
+- Folders run top to bottom, so a request that reads saved values must come after the one that stores them.
 
 ## Azure DevOps pipeline
 
