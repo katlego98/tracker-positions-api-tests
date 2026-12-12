@@ -123,10 +123,9 @@ The suite has 13 folders that run in order. Folder 03b runs separately, once per
 
 ## Use of AI
 
-<!-- Personalise this section before submitting: describe your own review in your words. -->
 
-I used AI (Devin, by Cognition) as a pair programmer to scaffold the API, the SQL scripts, the runner, the
-collection and the pipeline, based on a plan I agreed with it first: tech stack, test structure and the data-isolation strategy.
+I used an AI (Devin, by Cognition) as a pair programmer to scaffold the API, the SQL scripts, the runner, the
+collection and the pipeline, based on a plan I agreed with it first: tech stack given, test structure and the data-isolation strategy.
 
 I reviewed every file and ran the suite locally against SQL Server in Docker. During the session, issues were found and corrected:
 
