@@ -14,13 +14,13 @@ and trade-offs are in [SOLUTION.md](SOLUTION.md).
 | Path | Purpose |
 |---|---|
 | `postman/TrackerPositions.postman_collection.json` | The test suite: 74 requests in 13 folders, including a data-driven folder |
-| `postman/data/position-boundaries.csv` | Boundary cases for `POST /positions` (one row per case, run with Newman `-d`) |
+| `postman/data/position-boundaries.json` | Boundary cases for `POST /positions` (one object per case, run with Newman `-d`) |
 | `postman/local.postman_environment.json` | Environment template (`baseUrl`, `apiKey`, `runId`) with no secrets |
 | `db/schema.sql` | Idempotent schema (`Devices`, `Positions`) |
 | `db/seed.sql` | Deterministic seed data used by the OData assertions |
 | `db/cleanup.sql` | Removes seed rows and every row created by the tests |
-| `scripts/run-tests.js` | Runner: cleanup → seed → Newman (main suite, then CSV boundaries) → cleanup (always), returns a non-zero exit code on failure |
-| `scripts/junit-iterations.js` | JUnit writer for the CSV pass (Newman's built-in reporter keeps only the last iteration) |
+| `scripts/run-tests.js` | Runner: cleanup → seed → Newman (main suite, then boundary cases) → cleanup (always), returns a non-zero exit code on failure |
+| `scripts/junit-iterations.js` | JUnit writer for the boundary pass (Newman's built-in reporter keeps only the last iteration) |
 | `scripts/db.js` | Runs the SQL scripts (`npm run db:schema / db:seed / db:cleanup`) |
 | `api/Tracker.Positions.Api` | The API under test (.NET 8, EF Core, ASP.NET Core OData) |
 | `azure-pipelines.yml` | Azure DevOps pipeline (Microsoft-hosted `ubuntu-latest`) |
@@ -46,7 +46,7 @@ npm test                          # terminal 2: seed → Newman (2 passes) → c
 
 `npm test` exits with code `0` only if every assertion passes. Reports are written to `reports/`:
 
-- `reports/junit.xml` and `reports/junit-boundaries.xml`: JUnit XML (machine-readable); the second has one test suite per CSV row
+- `reports/junit.xml` and `reports/junit-boundaries.xml`: JUnit XML (machine-readable); the second has one test suite per request per case
 - `reports/report.html` and `reports/report-boundaries.html`: HTML reports from htmlextra (human-readable; the API key is excluded)
 - The console shows the Newman CLI output.
 
@@ -86,7 +86,7 @@ The scripts use sqlcmd-compatible syntax (`GO`, `$(TestRunId)`), so they also wo
 2. Set `apiKey` in the environment.
 3. Run `npm run db:seed` so the seed data the OData tests expect exists.
 4. Run the collection with the Collection Runner. If `runId` is empty, a collection pre-request script generates one.
-   Folder `03b` is skipped without a data file; run that folder on its own and select `postman/data/position-boundaries.csv` as the data file.
+   Folder `03b` is skipped without a data file; run that folder on its own and select `postman/data/position-boundaries.json` as the data file.
 5. Run `npm run db:cleanup` when you are done.
 
 ## Adding or changing tests
@@ -121,14 +121,20 @@ Response time and JSON content type are checked for every request automatically.
 same rows for assertions. Update both together. Tests derive expected ids, order and counts from
 `seedPositions`, so no individual request needs editing.
 
-**Adding a boundary case for POST /positions.** Add a row to `postman/data/position-boundaries.csv`; no request changes are needed.
+**Adding a boundary case for POST /positions.** Add an object to `postman/data/position-boundaries.json`
+(one case per line); no request changes are needed.
 
-| Column | Meaning |
+```json
+{ "case": "latitude null", "set": { "latitude": null }, "expectedStatus": 400, "errorFields": ["latitude"] }
+```
+
+| Key | Meaning |
 |---|---|
 | `case` | Name shown in front of every assertion, e.g. `[latitude above 90] Status code is 400` |
-| `id`, `deviceId`, `occurredAt`, `latitude`, `longitude`, `speedKph`, `headingDeg` | Blank = a default valid value; `<omit>` = leave the field out; `<null>`, `<true>`, `<empty>` = `null`, `true`, `""`. Unquoted numbers are sent as numbers, quoted values (`"-33.9"`) as strings. `{{runId}}` is resolved. |
+| `set` | Fields to override on a valid default body. Values keep their JSON type, so `"-33.9"` is sent as a string and `null` as null. `{{runId}}` is resolved in strings. |
+| `omit` | Fields to leave out of the body |
 | `expectedStatus` | `201`: the response echoes the input and the GET that follows returns the same position. `400`: validation problem, and the GET returns 404. |
-| `errorFields` | Space-separated fields that must appear in `errors` (for `400`) |
+| `errorFields` | Fields that must appear in `errors` (for `400`) |
 
 **Adding a request.** Put it in the matching folder and keep the ordering rules:
 
@@ -144,7 +150,7 @@ same rows for assertions. Update both together. Tests derive expected ids, order
 2. Checks that the required secrets are set.
 3. Starts SQL Server in a container (`docker compose up --wait`) and applies the schema.
 4. Builds and starts the API, then waits for `/health`.
-5. Runs `npm test`: seed → Newman (main suite, then the CSV boundary pass) with `cli`, JUnit and `htmlextra` reporters → cleanup.
+5. Runs `npm test`: seed → Newman (main suite, then the boundary pass) with `cli`, JUnit and `htmlextra` reporters → cleanup.
 6. Publishes `junit*.xml` with `PublishTestResults@2`, and the HTML report and API log as a pipeline artifact.
 
 Steps 5 and 6 fail the pipeline when any test fails.

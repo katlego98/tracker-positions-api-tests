@@ -1,5 +1,5 @@
 'use strict';
-// Test runner: cleanup -> seed -> Newman (main suite, then CSV data-driven boundaries) -> cleanup (always).
+// Test runner: cleanup -> seed -> Newman (main suite, then data-driven boundaries) -> cleanup (always).
 // Exit code is non-zero when any assertion fails or the run errors, so CI fails the build.
 const fs = require('fs');
 const path = require('path');
@@ -11,9 +11,9 @@ const { writeIterationJunit } = require('./junit-iterations');
 const ROOT = path.join(__dirname, '..');
 const COLLECTION = path.join(ROOT, 'postman', 'TrackerPositions.postman_collection.json');
 const ENVIRONMENT = path.join(ROOT, 'postman', 'local.postman_environment.json');
-// The data-driven folder runs once per CSV row in its own pass; every other folder runs once in the main pass.
-const BOUNDARY_FOLDER = '03b POST /positions - boundaries (CSV data-driven)';
-const BOUNDARY_DATA = path.join(ROOT, 'postman', 'data', 'position-boundaries.csv');
+// The data-driven folder runs once per data case in its own pass; every other folder runs once in the main pass.
+const BOUNDARY_FOLDER = '03b POST /positions - boundaries (data-driven)';
+const BOUNDARY_DATA = path.join(ROOT, 'postman', 'data', 'position-boundaries.json');
 
 // Short, unique id used to tag seed rows and prefix ids created by the tests.
 const runId = process.env.TEST_RUN_ID || Date.now().toString(36);
@@ -79,7 +79,7 @@ async function main() {
       .filter((name) => name !== BOUNDARY_FOLDER);
     const passes = [
       { label: 'main suite', folder: mainFolders, reportName: '', title: 'Test Report' },
-      { label: 'CSV boundaries', folder: BOUNDARY_FOLDER, iterationData: BOUNDARY_DATA, reportName: '-boundaries', title: 'Boundary Test Report (CSV)' },
+      { label: 'boundary cases', folder: BOUNDARY_FOLDER, iterationData: BOUNDARY_DATA, reportName: '-boundaries', title: 'Boundary Test Report' },
     ];
     let failed = false;
     for (const pass of passes) {

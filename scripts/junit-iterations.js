@@ -1,7 +1,7 @@
 'use strict';
 // Minimal JUnit writer for data-driven (multi-iteration) Newman runs.
 // Newman's built-in junit reporter keeps only the last iteration of each request,
-// so earlier CSV rows (and their failures) would be missing from the published results.
+// so earlier data cases (and their failures) would be missing from the published results.
 const fs = require('fs');
 
 const xmlEscape = (value) => String(value).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));

@@ -59,7 +59,7 @@ The SQL files stay sqlcmd-compatible (`GO` separators, `$(TestRunId)` variables)
 - **Query isolation:** OData queries that could also match test-created data are scoped to seed devices, for example `startswith(deviceId,'D-SEED-')`. Assertions therefore stay exact even if the database has other data.
 
 ### 5. Suite structure
-The suite has 13 folders that run in order. Folder 03b runs separately, once per row of `postman/data/position-boundaries.csv`. The collection runs top to bottom, so folders that create data come before the ones that query it.
+The suite has 13 folders that run in order. Folder 03b runs separately, once per case in `postman/data/position-boundaries.json`. The collection runs top to bottom, so folders that create data come before the ones that query it.
 
 | Folder | Focus |
 |---|---|
@@ -67,7 +67,7 @@ The suite has 13 folders that run in order. Folder 03b runs separately, once per
 | 01 Authentication | Missing, invalid and empty key → 401; unauthenticated writes are not persisted; header name is case-insensitive |
 | 02 POST functional | Create → GET round trip, optional fields, offset normalisation, milliseconds, min/max boundaries |
 | 03 POST negative | Malformed JSON, 415, 409 duplicate (with checks that nothing was persisted or overwritten) |
-| 03b POST boundaries (CSV) | 52 rows: lat/lon at, just inside and just outside the limits, wrong types, null and missing fields, ID rules, 19 timestamp formats (offsets, fractional seconds, leap days, impossible dates, missing offset), speed and heading limits. Accepted rows are read back with GET; rejected rows are checked as not stored |
+| 03b POST boundaries (data-driven) | 52 cases: lat/lon at, just inside and just outside the limits, wrong types, null and missing fields, ID rules, 19 timestamp formats (offsets, fractional seconds, leap days, impossible dates, missing offset), speed and heading limits. Accepted rows are read back with GET; rejected rows are checked as not stored |
 | 04 GET by id | Exact seeded values, 404s |
 | 05 $filter | Equality, date ranges, inclusive bounds, quoted literals, timezone offsets, the contract's example query, `or`, empty results |
 | 06 String functions | `startswith`, `contains`, and combined with a date range |
@@ -80,7 +80,7 @@ The suite has 13 folders that run in order. Folder 03b runs separately, once per
 **Maintainability:**
 - Shared helpers (`check`, `seed`, `store`, `testIds`) are defined once in the collection-level test script, so a request's test script is usually 2–5 lines. They are a factory, `helpers(pm)`, because a `pm` object captured from the collection script cannot persist variable writes made from a request script.
 - Expected ids, order and counts are derived from one `seedPositions` collection variable that mirrors `db/seed.sql`, rather than hard-coded in each request. A change to the seed data means updating those two places only.
-- Field boundaries are data, not requests: a new case is one CSV row. The data-driven folder runs in its own Newman pass because `-d` repeats everything it runs once per row. Newman's built-in JUnit reporter keeps only the last iteration of a request, so `scripts/junit-iterations.js` writes the JUnit file for that pass.
+- Field boundaries are data, not requests: a new case is one JSON object (`set` overrides, `omit` removals, expected status and error fields), so values keep their JSON types. The data-driven folder runs in its own Newman pass because `-d` repeats everything it runs once per row. Newman's built-in JUnit reporter keeps only the last iteration of a request, so `scripts/junit-iterations.js` writes the JUnit file for that pass.
 - The JSON schemas for a position, a collection and a problem response are stored once as collection variables and validated with `pm.response.to.have.jsonSchema`.
 - Response-time and content-type checks run for every request from a collection-level test script.
 - Auth is defined once at collection level (`apikey` → `X-Api-Key: {{apiKey}}`) and overridden only in the auth tests.
