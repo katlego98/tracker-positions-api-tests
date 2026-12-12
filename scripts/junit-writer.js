@@ -41,7 +41,9 @@ function exchange(execution, secrets) {
 }
 
 function writeJunit(summary, file, { secrets = [] } = {}) {
-  const scriptErrors = summary.run.failures.filter((f) => f.error && f.error.name !== 'AssertionError');
+  // run.failures also lists request errors and assertion failures (at: "request", "assertion:N ..."), which the
+  // execution already carries; keep only script errors so nothing is reported twice.
+  const scriptErrors = summary.run.failures.filter((f) => f.error && !/^(request|assertion)/.test(f.at || ''));
   const started = new Date(summary.run.timings.started || Date.now()).toISOString();
   const multiIteration = summary.run.stats.iterations.total > 1;
   const suites = summary.run.executions.map((execution) => {
