@@ -62,7 +62,7 @@ async function main() {
     const summary = await runNewman();
     const { failures } = summary.run;
     const { assertions, requests } = summary.run.stats;
-    console.log(`[result] requests: ${requests.total}, assertions: ${assertions.total}, failed: ${assertions.failed}`);
+    console.log(`[result] requests: ${requests.total}, assertions: ${assertions.total}, failed assertions: ${assertions.failed}, total failures (incl. script errors): ${failures.length}`);
     exitCode = failures.length > 0 || summary.error ? 1 : 0;
   } catch (err) {
     console.error(`[error] ${err.stack || err.message}`);

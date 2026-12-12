@@ -77,6 +77,8 @@ The suite has 12 folders that run in order. The collection runs top to bottom, s
 | 11 Data integrity | Create 3 positions out of order, then check that filter, count, sort, `$top`, sub-range and GET-by-id all agree, and that the seed data is unaffected |
 
 **Maintainability:**
+- Shared helpers (`check`, `seed`, `store`, `testIds`) are defined once in the collection-level test script, so a request's test script is usually 2–5 lines. They are a factory, `helpers(pm)`, because a `pm` object captured from the collection script cannot persist variable writes made from a request script.
+- Expected ids, order and counts are derived from one `seedPositions` collection variable that mirrors `db/seed.sql`, rather than hard-coded in each request. A change to the seed data means updating those two places only.
 - The JSON schemas for a position, a collection and a problem response are stored once as collection variables and validated with `pm.response.to.have.jsonSchema`.
 - Response-time and content-type checks run for every request from a collection-level test script.
 - Auth is defined once at collection level (`apikey` → `X-Api-Key: {{apiKey}}`) and overridden only in the auth tests.
