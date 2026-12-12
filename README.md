@@ -76,7 +76,7 @@ npm run db:cleanup   # delete all seed/test data and print what remains (should 
 ```
 
 The scripts use sqlcmd-compatible syntax (`GO`, `$(TestRunId)`), so they also work directly:
-`sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -i db/seed.sql -v TestRunId=manual`.
+`sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -d TrackerPositions -i db/seed.sql -v TestRunId=manual`.
 
 ### Running in the Postman app
 
