@@ -89,6 +89,42 @@ The scripts use sqlcmd-compatible syntax (`GO`, `$(TestRunId)`), so they also wo
    Folder `03b` is skipped without a data file; run that folder on its own and select `postman/data/position-boundaries.json` as the data file.
 5. Run `npm run db:cleanup` when you are done.
 
+### Running only the data-driven boundary tests
+
+Folder `03b` runs once per case in `postman/data/position-boundaries.json`. It does not need seed data,
+only the database schema and a running API. Each case POSTs a position and then GETs it back.
+
+**npm (recommended).** Same as `npm test`, but only the boundary pass: cleanup → 52 cases → cleanup.
+
+```bash
+npm run test:boundaries
+```
+
+Reports: `reports/junit-boundaries.xml` and `reports/report-boundaries.html`.
+
+**Newman CLI.** Use this to run with your own options or a different data file. It does not clean up, so run
+`npm run db:cleanup` afterwards (before re-running, too, or the same ids return 409).
+
+```bash
+npx newman run postman/TrackerPositions.postman_collection.json -e postman/local.postman_environment.json --folder "03b POST /positions - boundaries (data-driven)" -d postman/data/position-boundaries.json --env-var "apiKey=<your API key>"
+npm run db:cleanup
+```
+
+- Add `-r cli,htmlextra --reporter-htmlextra-export reports/manual-boundaries.html --reporter-htmlextra-skipHeaders X-Api-Key` for an HTML report without the API key.
+- To try only a few cases, copy them into a new JSON file (it must still be an array) and pass it to `-d`.
+- The command is one line, so it works the same in bash, PowerShell and cmd.
+
+**Postman app (Collection Runner).**
+
+1. Import the collection and `postman/local.postman_environment.json`, select the environment, and set `apiKey`.
+2. Open the collection, hover over folder `03b POST /positions - boundaries (data-driven)` and choose **Run folder**.
+3. Under **Data**, click **Select File** and choose `postman/data/position-boundaries.json`. Postman sets the
+   iteration count to 52 (one per case); **Preview** shows the cases.
+4. Click **Run**. Each iteration shows the POST and the GET, with assertion names prefixed by the case, e.g. `[heading 360]`.
+5. Run `npm run db:cleanup` when you are done (also before running again, or the same ids return 409).
+
+Without a data file both requests in `03b` are skipped, which is why a normal full collection run passes over them.
+
 ## Adding or changing tests
 
 The Postman collection JSON is the source of truth. Edit it in the Postman app (then export it over

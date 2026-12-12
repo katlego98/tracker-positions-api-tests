@@ -8,7 +8,8 @@
     "db:seed": "node scripts/db.js seed",
     "db:cleanup": "node scripts/db.js cleanup",
     "api:start": "node scripts/start-api.js",
-    "test": "node scripts/run-tests.js"
+    "test": "node scripts/run-tests.js",
+    "test:boundaries": "node scripts/run-tests.js --boundaries-only"
   },
   "engines": {
     "node": ">=18"

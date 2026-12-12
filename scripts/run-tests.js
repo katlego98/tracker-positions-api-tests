@@ -1,5 +1,6 @@
 'use strict';
 // Test runner: cleanup -> seed -> Newman (main suite, then data-driven boundaries) -> cleanup (always).
+// `--boundaries-only` (npm run test:boundaries) skips the seed and the main suite.
 // Exit code is non-zero when any assertion fails or the run errors, so CI fails the build.
 const fs = require('fs');
 const path = require('path');
@@ -17,6 +18,7 @@ const BOUNDARY_DATA = path.join(ROOT, 'postman', 'data', 'position-boundaries.js
 
 // Short, unique id used to tag seed rows and prefix ids created by the tests.
 const runId = process.env.TEST_RUN_ID || Date.now().toString(36);
+const boundariesOnly = process.argv.includes('--boundaries-only');
 
 function runNewman({ folder, iterationData, reportName, title }) {
   const reportsDir = path.resolve(ROOT, config.reportsDir);
@@ -71,16 +73,19 @@ async function main() {
   try {
     console.log('[setup] removing leftover test data');
     await db.cleanup();
-    console.log('[setup] seeding test data');
-    await db.seed(runId);
+    if (!boundariesOnly) {
+      console.log('[setup] seeding test data');
+      await db.seed(runId);
+    }
 
     const mainFolders = JSON.parse(fs.readFileSync(COLLECTION, 'utf8')).item
       .map((f) => f.name)
       .filter((name) => name !== BOUNDARY_FOLDER);
-    const passes = [
+    const allPasses = [
       { label: 'main suite', folder: mainFolders, reportName: '', title: 'Test Report' },
       { label: 'boundary cases', folder: BOUNDARY_FOLDER, iterationData: BOUNDARY_DATA, reportName: '-boundaries', title: 'Boundary Test Report' },
     ];
+    const passes = boundariesOnly ? allPasses.filter((p) => p.iterationData) : allPasses;
     let failed = false;
     for (const pass of passes) {
       console.log(`[newman] ${pass.label}`);
