@@ -66,6 +66,8 @@ h1 .icon { margin-top: 5px; }
 .error-title { margin-bottom: 4px; font-weight: 600; }
 pre { margin: 0; padding: 12px 16px; border: 1px solid var(--err-border); border-radius: 6px; background: var(--err-bg); color: var(--err-fg); font: 12px/1.5 ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
 pre .details { color: var(--muted); }
+.http { padding: 12px; }
+.http pre { border-color: var(--border); background: transparent; color: inherit; max-height: 480px; overflow: auto; }
 .empty { padding: 48px; color: var(--muted); text-align: center; }
 </style>
 </head>
@@ -205,7 +207,11 @@ pre .details { color: var(--muted); }
           t.systemErr ? h('div', null, h('div', { 'class': 'error-title' }, 'Error output'), h('pre', null, t.systemErr)) : null)) : null,
       h('div', { 'class': 'box' }, h('div', { 'class': 'box-header' }, 'Assertions', h('span', { 'class': 'box-count' }, t.steps.length)),
         t.steps.length ? t.steps.map(function (s) { return h('div', { 'class': 'step' }, svg(s.status), h('span', null, s.name)); })
-          : h('div', { 'class': 'step' }, 'No assertions were recorded for this request.'))
+          : h('div', { 'class': 'step' }, 'No assertions were recorded for this request.')),
+      t.request !== null && t.request !== undefined ? h('div', { 'class': 'box' }, h('div', { 'class': 'box-header' }, 'Request'),
+        h('div', { 'class': 'http' }, h('pre', null, t.request))) : null,
+      t.response !== null && t.response !== undefined ? h('div', { 'class': 'box' }, h('div', { 'class': 'box-header' }, 'Response'),
+        h('div', { 'class': 'http' }, h('pre', null, t.response || 'No response'))) : null
     ];
   }
 

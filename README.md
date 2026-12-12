@@ -20,7 +20,7 @@ and trade-offs are in [SOLUTION.md](SOLUTION.md).
 | `db/seed.sql` | Deterministic seed data used by the OData assertions |
 | `db/cleanup.sql` | Removes seed rows and every row created by the tests |
 | `scripts/run-tests.js` | Runner: cleanup → seed → Newman (main suite, then boundary cases) → HTML report → cleanup (always), returns a non-zero exit code on failure |
-| `scripts/junit-iterations.js` | JUnit writer for the boundary pass (Newman's built-in reporter keeps only the last iteration) |
+| `scripts/junit-writer.js` | Writes the JUnit files for both passes: one suite per request execution (Newman's built-in reporter keeps only the last iteration), with the request and response in `<system-out>` |
 | `scripts/junit-html.js` | Builds `reports/index.html` from the JUnit files (`npm run report`); layout in `junit-html.template.html` |
 | `scripts/db.js` | Runs the SQL scripts (`npm run db:schema / db:seed / db:cleanup`) |
 | `api/Tracker.Positions.Api` | The API under test (.NET 8, EF Core, ASP.NET Core OData) |
@@ -49,7 +49,7 @@ npm test                          # terminal 2: seed → Newman (2 passes) → c
 `npm test` exits with code `0` only if every assertion passes. Reports are written to `reports/`:
 
 - `reports/index.html`: **the main HTML report**, built from the JUnit results of both passes and laid out like the Playwright HTML report (see below)
-- `reports/junit.xml` and `reports/junit-boundaries.xml`: JUnit XML (machine-readable); the second has one test suite per request per case
+- `reports/junit.xml` and `reports/junit-boundaries.xml`: JUnit XML (machine-readable), one test suite per request execution (per case in the second file). Each suite's `<system-out>` holds the request and response, with the API key replaced by `[redacted]`
 - The console shows the Newman CLI output.
 
 ### HTML report (`reports/index.html`)
@@ -60,7 +60,7 @@ One self-contained file, so it opens straight from the folder or from a download
 - Filter chips (**All / Passed / Failed / Skipped**) with counts, and a search box. The search matches folder, request,
   case and assertion names; `s:failed`, `s:passed` and `s:skipped` filter by status and combine with text, e.g. `s:failed latitude`.
 - One row per request, grouped by Postman folder, with its duration. Boundary cases show the case name, e.g. `latitude max 90 › POST position from data row`.
-- Click a row for its assertions and the error of each failed one; **Previous / Next** step through the filtered list.
+- Click a row for its assertions, the error of each failed one, and the full **Request** and **Response** (headers and body; the API key shows as `[redacted]`). **Previous / Next** step through the filtered list.
 - Filters and the open test are kept in the URL (`index.html#?q=s:failed&testId=12`), so a link points at a specific failure.
 
 `npm run report` rebuilds it from the `junit*.xml` files in `reports/`, or from the files you pass:
@@ -209,7 +209,7 @@ same rows for assertions. Update both together. Tests derive expected ids, order
 2. Checks that the required secrets are set.
 3. Starts SQL Server in a container (`docker compose up --wait`) and applies the schema.
 4. Builds and starts the API, then waits for `/health`.
-5. Runs `npm test`: seed → Newman (main suite, then the boundary pass) with the `cli` and JUnit reporters → HTML report from the JUnit files → cleanup.
+5. Runs `npm test`: seed → Newman (main suite, then the boundary pass) with the `cli` reporter, writing `junit*.xml` with `scripts/junit-writer.js` → HTML report from the JUnit files → cleanup.
 6. Publishes `junit*.xml` with `PublishTestResults@2`, and the `reports/` folder (`index.html`, API log) as a pipeline artifact.
 
 Steps 5 and 6 fail the pipeline when any test fails.

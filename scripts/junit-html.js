@@ -47,13 +47,13 @@ const REDUNDANT = /^(Failed \d+ times|Collection JSON ID:|Collection name:|Reque
 function details(text, message) {
   const known = new Set(message.split('\n').map((l) => l.trim().replace(/\.$/, '')));
   return text.split('\n')
-    .map((l) => l.trim().replace(/^Stacktrace: (AssertionError: )?/, ''))
+    .map((l) => l.trim().replace(/^(Stacktrace: )?(AssertionError: )?/, ''))
     .filter((l) => l && !REDUNDANT.test(l) && !known.has(l.replace(/\.$/, '')))
     .join('\n');
 }
 
 // One test per <testsuite> (a Newman request execution); its <testcase>s are the assertions.
-// Suite names look like "folder / request" or, from junit-iterations.js, "folder / request - iteration N [case]".
+// Suite names look like "folder / request" or, for data-driven runs, "folder / request - iteration N [case]" (junit-writer.js).
 function readTests(file) {
   const doc = parseXml(fs.readFileSync(file, 'utf8'));
   const fileName = path.basename(file);
@@ -79,7 +79,10 @@ function readTests(file) {
         error: problem ? { message, details: details(problem.text, message) } : null,
       };
     });
-    const systemErr = suite.children.filter((c) => c.name === 'system-err').map((c) => c.text.trim()).filter(Boolean).join('\n');
+    const output = (tag) => suite.children.filter((c) => c.name === tag).map((c) => c.text.trim()).filter(Boolean).join('\n');
+    const systemErr = output('system-err');
+    // junit-writer.js writes the HTTP exchange to <system-out> as "----- request -----" / "----- response -----" blocks.
+    const exchange = /^----- request -----\n([\s\S]*?)\n*----- response -----\n?([\s\S]*)$/.exec(output('system-out'));
     // Newman writes <system-err> for request and script errors and counts them in errors="N"; other output is just a log.
     const errored = Number(suite.attrs.errors) > 0 || Number(suite.attrs.failures) > 0;
     const failed = steps.some((s) => s.status === 'failed') || (systemErr && errored);
@@ -94,6 +97,8 @@ function readTests(file) {
       duration: Math.round((parseFloat(suite.attrs.time) || 0) * 1000),
       timestamp: suite.attrs.timestamp || fileTime,
       systemErr,
+      request: exchange ? exchange[1] : null,
+      response: exchange ? exchange[2] : null,
       steps,
     };
   });

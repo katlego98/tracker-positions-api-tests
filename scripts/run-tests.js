@@ -7,7 +7,7 @@ const path = require('path');
 const newman = require('newman');
 const config = require('./config');
 const db = require('./db');
-const { writeIterationJunit } = require('./junit-iterations');
+const { writeJunit } = require('./junit-writer');
 const { writeJunitHtml } = require('./junit-html');
 
 const ROOT = path.join(__dirname, '..');
@@ -40,15 +40,14 @@ function runNewman({ folder, iterationData, reportName }) {
           { key: 'apiKey', value: config.apiKey },
           { key: 'runId', value: runId },
         ],
-        // Iteration runs use writeIterationJunit instead of the built-in junit reporter (see junit-iterations.js).
-        reporters: iterationData ? ['cli'] : ['cli', 'junit'],
-        reporter: { junit: { export: junitFile(reportName) } },
+        // JUnit is written by writeJunit (junit-writer.js) instead of Newman's junit reporter.
+        reporters: ['cli'],
         timeoutRequest: 10000,
       },
       (err, summary) => {
         if (err) return reject(err);
         try {
-          if (iterationData) writeIterationJunit(summary, junitFile(reportName));
+          writeJunit(summary, junitFile(reportName), { secrets: [config.apiKey] });
         } catch (writeErr) {
           return reject(writeErr);
         }

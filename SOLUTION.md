@@ -82,14 +82,14 @@ The suite has 13 folders that run in order. Folder 03b runs separately, once per
 **Maintainability:**
 - Shared helpers (`check`, `seed`, `store`, `testIds`) are defined once in the collection-level test script, so a request's test script is usually 2–5 lines. They are a factory, `helpers(pm)`, because a `pm` object captured from the collection script cannot persist variable writes made from a request script.
 - Expected ids, order and counts are derived from one `seedPositions` collection variable that mirrors `db/seed.sql`, rather than hard-coded in each request. A change to the seed data means updating those two places only.
-- Field boundaries are data, not requests: a new case is one JSON object (`set` overrides, `omit` removals, expected status and error fields), so values keep their JSON types. The data-driven folder runs in its own Newman pass because `-d` repeats everything it runs once per row. Newman's built-in JUnit reporter keeps only the last iteration of a request, so `scripts/junit-iterations.js` writes the JUnit file for that pass.
+- Field boundaries are data, not requests: a new case is one JSON object (`set` overrides, `omit` removals, expected status and error fields), so values keep their JSON types. The data-driven folder runs in its own Newman pass because `-d` repeats everything it runs once per row. Newman's built-in JUnit reporter keeps only the last iteration of a request, so `scripts/junit-writer.js` writes the JUnit files instead (for both passes).
 - The JSON schemas for a position, a collection and a problem response are stored once as collection variables and validated with `pm.response.to.have.jsonSchema`.
 - Response-time and content-type checks run for every request from a collection-level test script.
 - Auth is defined once at collection level (`apikey` → `X-Api-Key: {{apiKey}}`) and overridden only in the auth tests.
 
 ### 6. Secrets and configuration
 - `baseUrl`, `apiKey` and the DB connection are always injected from environment variables. The committed environment file has an empty `apiKey`.
-- The HTML report is built only from the JUnit files, which contain test names, results and errors, but no headers or variables.
+- The JUnit files (and so the HTML report) include each request and response. `junit-writer.js` replaces the configured API key with `[redacted]` wherever it appears, so it never reaches the artifacts.
 - I did not add Newman's JSON reporter, because its export includes environment values.
 - In Azure DevOps the values are secret pipeline variables. They are mapped into each step through `env:`, which secrets require.
 
@@ -116,14 +116,15 @@ At first the suite used `newman-reporter-htmlextra` as its human-readable report
 | | htmlextra | Custom JUnit report |
 |---|---|---|
 | Source of results | Newman's in-memory run data, a second source next to the JUnit files | The JUnit XML that Azure DevOps and GitHub Actions publish, so the report, the pipeline's Tests tab and the job summary always agree |
-| Data-driven boundary pass | Shows the 52 cases, but Newman's JUnit reporter (and so the CI results) kept only the last iteration; the two disagreed until `junit-iterations.js` was added | Reads the per-case JUnit from `junit-iterations.js`, so each case is one named row, exactly as CI counts it |
+| Data-driven boundary pass | Shows the 52 cases, but Newman's JUnit reporter (and so the CI results) kept only the last iteration, so the two disagreed | `junit-writer.js` writes one suite per case, so each case is one named row, exactly as CI counts it |
 | Report count | One file per Newman pass (`report.html`, `report-boundaries.html`) | One file for both passes |
 | Finding failures | One long page per pass | Failed filter, search, grouping by folder, deep links |
+| Request and response | Headers and bodies of every call | The same, read from each suite's `<system-out>`, so Azure DevOps also shows them with each test result |
 | Regenerate later | Only during a Newman run | From any `junit*.xml`, with `npm run report` |
-| Secrets | Records request headers and variables, so the API key had to be excluded with `skipHeaders` / `skipEnvironmentVars` | JUnit has no headers or variables, so there is nothing to leak |
-| Size and dependencies | About 3.3 MB of HTML per run; a community plugin plus its dependency tree | About 120 KB, self-contained, with no runtime dependency (a small built-in reader parses the XML) |
+| Secrets | The API key had to be excluded with `skipHeaders` / `skipEnvironmentVars` | `junit-writer.js` replaces the API key with `[redacted]` anywhere in the request or response, before anything is written |
+| Size and dependencies | About 3.3 MB of HTML per run; a community plugin plus its dependency tree | About 300 KB including every request and response, self-contained, with no runtime dependency (a small built-in reader parses the XML) |
 
-- **Trade-off:** full request and response bodies are no longer saved with each run. In practice the assertion messages say what was wrong (e.g. `expected response to have status code 400 but got 401`). In CI, `reports/api.log` holds the API's own log, including server-side errors, and any request can be re-sent from Postman. If request-level traces become necessary, htmlextra can be added back as a second reporter in `runNewman` without affecting this report.
+- **Trade-off:** the JUnit files are larger (about 370 KB for both, with bodies over 20,000 characters truncated), and Newman's built-in JUnit reporter is no longer used, so `junit-writer.js` is ours to maintain.
 - **Trade-off:** about 380 lines of report code to own (`junit-html.js` and the template). It is kept small by having no framework and no XML library.
 
 ## Intentional deviations from or interpretations of the contract
@@ -159,7 +160,7 @@ I reviewed every file and ran the suite locally against SQL Server in Docker. Du
 
 - **OData routing:** convention routing did not map the lower-case `positions` entity set, so `GET /positions` returned 405. It was fixed with an explicit attribute route.
 - **Error leakage:** OData's default 400 response includes a server stack trace. It was replaced with problem details through a custom `[EnableQuery]` subclass.
-- **Secret leakage in reports:** the Newman JSON reporter would have written the API key to the pipeline artifacts. It was removed, and the HTML report is built from JUnit only.
+- **Secret leakage in reports:** the Newman JSON reporter would have written the API key to the pipeline artifacts. It was removed, and `junit-writer.js` redacts the key from the request and response details.
 - **Test bugs:** a quoting bug in a generated assertion, and floating-point arithmetic in test payloads (`-25.7479 - 0.01`). Both were caught on the first run and fixed.
 - **`.env` quoting:** connection strings contain `;` and must be quoted to be shell-safe.
 
