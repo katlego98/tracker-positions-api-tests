@@ -117,7 +117,7 @@ jobs:
         condition: succeededOrFailed()
         inputs:
           testResultsFormat: JUnit
-          testResultsFiles: $(REPORTS_DIR)/junit.xml
+          testResultsFiles: $(REPORTS_DIR)/junit*.xml
           testRunTitle: Tracker Positions API - Newman
           failTaskOnFailedTests: true
 

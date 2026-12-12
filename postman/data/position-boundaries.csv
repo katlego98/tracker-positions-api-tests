@@ -1,0 +1,53 @@
+case,id,deviceId,occurredAt,latitude,longitude,speedKph,headingDeg,expectedStatus,errorFields
+latitude max 90,,,,90,,,,201,
+latitude min -90,,,,-90,,,,201,
+longitude max 180,,,,,180,,,201,
+longitude min -180,,,,,-180,,,201,
+latitude and longitude zero,,,,0,0,,,201,
+just inside the north-east limits,,,,89.999999,179.999999,,,201,
+just inside the south-west limits,,,,-89.999999,-179.999999,,,201,
+heading 0 and speed 0,,,,,,0,0,201,
+heading 359,,,,,,,359,201,
+optional fields omitted,,,,,,<omit>,<omit>,201,
+optional fields null,,,,,,<null>,<null>,201,
+timestamp UTC Z,,,2025-01-15T12:34:56Z,,,,,201,
+timestamp positive offset,,,2025-01-15T14:34:56+02:00,,,,,201,
+timestamp negative offset,,,2025-01-15T07:34:56-05:00,,,,,201,
+timestamp offset +14:00,,,2025-01-15T12:00:00+14:00,,,,,201,
+timestamp milliseconds,,,2025-01-15T12:34:56.789Z,,,,,201,
+timestamp 7 fractional digits,,,2025-01-15T12:34:56.1234567Z,,,,,201,
+timestamp leap day 2024,,,2024-02-29T00:00:00Z,,,,,201,
+timestamp end of year,,,2024-12-31T23:59:59Z,,,,,201,
+latitude just above 90,,,,90.000001,,,,400,latitude
+latitude above 90,,,,90.0001,,,,400,latitude
+latitude below -90,,,,-90.0001,,,,400,latitude
+longitude just above 180,,,,,180.000001,,,400,longitude
+longitude above 180,,,,,180.0001,,,400,longitude
+longitude below -180,,,,,-180.0001,,,400,longitude
+latitude and longitude both out of range,,,,91,181,,,400,latitude longitude
+latitude as a string,,,,"-33.9249",,,,400,latitude
+longitude as a string,,,,,"18.4241",,,400,longitude
+latitude as a boolean,,,,<true>,,,,400,latitude
+latitude null,,,,<null>,,,,400,latitude
+latitude missing,,,,<omit>,,,,400,latitude
+longitude missing,,,,,<omit>,,,400,longitude
+id missing,<omit>,,,,,,,400,id
+id empty,<empty>,,,,,,,400,id
+id longer than 50 characters,T-{{runId}}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,,,,,,,400,id
+id with a space,T-{{runId}}-has space,,,,,,,400,id
+deviceId missing,,<omit>,,,,,,400,deviceId
+occurredAt missing,,,<omit>,,,,,400,occurredAt
+timestamp day-month-year,,,15/01/2025 12:34:56,,,,,400,occurredAt
+timestamp impossible date 30 Feb,,,2025-02-30T10:00:00Z,,,,,400,occurredAt
+timestamp 29 Feb in a non-leap year,,,2025-02-29T00:00:00Z,,,,,400,occurredAt
+timestamp hour 24,,,2025-01-15T24:00:00Z,,,,,400,occurredAt
+timestamp without offset,,,2025-01-15T12:34:56,,,,,400,occurredAt
+timestamp date only,,,2025-01-15,,,,,400,occurredAt
+timestamp offset without colon,,,2025-01-15T12:34:56+0200,,,,,400,occurredAt
+timestamp lowercase t and z,,,2025-01-15t12:34:56z,,,,,400,occurredAt
+timestamp as a number,,,1736944496,,,,,400,occurredAt
+speed negative,,,,,,-0.1,,400,speedKph
+heading 360,,,,,,,360,400,headingDeg
+heading negative,,,,,,,-1,400,headingDeg
+heading not a whole number,,,,,,,45.5,400,headingDeg
+empty object,<omit>,<omit>,<omit>,<omit>,<omit>,<omit>,<omit>,400,id deviceId occurredAt latitude longitude
