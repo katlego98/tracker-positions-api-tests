@@ -64,7 +64,20 @@ public static class PositionEndpoints
             }
             catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: SqlUniqueViolation })
             {
-                return Conflict(position.Id);
+                // Either the position id already exists, or a concurrent request created the same new device.
+                db.ChangeTracker.Clear();
+                if (await db.Positions.AnyAsync(p => p.Id == position.Id))
+                    return Conflict(position.Id);
+
+                db.Positions.Add(position);
+                try
+                {
+                    await db.SaveChangesAsync();
+                }
+                catch (DbUpdateException retryEx) when (retryEx.InnerException is SqlException { Number: SqlUniqueViolation })
+                {
+                    return Conflict(position.Id);
+                }
             }
 
             return Results.Created($"/positions/{Uri.EscapeDataString(position.Id)}", PositionDto.From(position));
