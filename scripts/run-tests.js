@@ -24,7 +24,7 @@ const boundariesOnly = process.argv.includes('--boundaries-only');
 const reportsDir = () => path.resolve(ROOT, config.reportsDir);
 const junitFile = (reportName) => path.join(reportsDir(), `junit${reportName}.xml`);
 
-function runNewman({ folder, iterationData, reportName, title }) {
+function runNewman({ folder, iterationData, reportName }) {
   fs.mkdirSync(reportsDir(), { recursive: true });
 
   return new Promise((resolve, reject) => {
@@ -41,20 +41,8 @@ function runNewman({ folder, iterationData, reportName, title }) {
           { key: 'runId', value: runId },
         ],
         // Iteration runs use writeIterationJunit instead of the built-in junit reporter (see junit-iterations.js).
-        reporters: iterationData ? ['cli', 'htmlextra'] : ['cli', 'junit', 'htmlextra'],
-        reporter: {
-          junit: { export: junitFile(reportName) },
-          htmlextra: {
-            export: path.join(reportsDir(), `report${reportName}.html`),
-            title: `Tracker Positions API - ${title}`,
-            browserTitle: 'Tracker Positions API tests',
-            showEnvironmentData: false,
-            // Keep request/response details for debugging, but never write the API key to artifacts.
-            skipHeaders: 'X-Api-Key',
-            skipEnvironmentVars: ['apiKey'],
-            skipGlobalVars: ['apiKey'],
-          },
-        },
+        reporters: iterationData ? ['cli'] : ['cli', 'junit'],
+        reporter: { junit: { export: junitFile(reportName) } },
         timeoutRequest: 10000,
       },
       (err, summary) => {
@@ -86,8 +74,8 @@ async function main() {
       .map((f) => f.name)
       .filter((name) => name !== BOUNDARY_FOLDER);
     const allPasses = [
-      { label: 'main suite', folder: mainFolders, reportName: '', title: 'Test Report' },
-      { label: 'boundary cases', folder: BOUNDARY_FOLDER, iterationData: BOUNDARY_DATA, reportName: '-boundaries', title: 'Boundary Test Report' },
+      { label: 'main suite', folder: mainFolders, reportName: '' },
+      { label: 'boundary cases', folder: BOUNDARY_FOLDER, iterationData: BOUNDARY_DATA, reportName: '-boundaries' },
     ];
     passes = boundariesOnly ? allPasses.filter((p) => p.iterationData) : allPasses;
     // Files from an earlier run must not end up in this run's HTML report, even if a pass never runs.

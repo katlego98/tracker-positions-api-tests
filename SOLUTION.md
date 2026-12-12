@@ -10,7 +10,7 @@ flowchart LR
     C -- "HTTP + X-Api-Key" --> API[".NET 8 Positions API<br/>EF Core + ASP.NET Core OData"]
     A & B & D -- "mssql (Node)" --> SQL[(SQL Server<br/>TrackerPositions)]
     API --> SQL
-    C --> R["reports/junit*.xml<br/>reports/report*.html"]
+    C --> R["reports/junit*.xml"]
     R --> H
     H --> I["reports/index.html"]
 ```
@@ -83,14 +83,14 @@ The suite has 13 folders that run in order. Folder 03b runs separately, once per
 - Shared helpers (`check`, `seed`, `store`, `testIds`) are defined once in the collection-level test script, so a request's test script is usually 2–5 lines. They are a factory, `helpers(pm)`, because a `pm` object captured from the collection script cannot persist variable writes made from a request script.
 - Expected ids, order and counts are derived from one `seedPositions` collection variable that mirrors `db/seed.sql`, rather than hard-coded in each request. A change to the seed data means updating those two places only.
 - Field boundaries are data, not requests: a new case is one JSON object (`set` overrides, `omit` removals, expected status and error fields), so values keep their JSON types. The data-driven folder runs in its own Newman pass because `-d` repeats everything it runs once per row. Newman's built-in JUnit reporter keeps only the last iteration of a request, so `scripts/junit-iterations.js` writes the JUnit file for that pass.
-- The main HTML report (`reports/index.html`) is built by `scripts/junit-html.js` from the JUnit files, not from Newman's run data, so it shows exactly what Azure DevOps publishes. It follows the Playwright HTML report layout: status filter chips, search, requests grouped by folder, and a detail view with each assertion and its error. It is a single file with no dependencies; a small built-in reader parses the JUnit XML instead of an XML library. The htmlextra reports stay for request and response details.
+- The main HTML report (`reports/index.html`) is built by `scripts/junit-html.js` from the JUnit files, not from Newman's run data, so it shows exactly what Azure DevOps publishes. It follows the Playwright HTML report layout: status filter chips, search, requests grouped by folder, and a detail view with each assertion and its error. It is a single file with no dependencies; a small built-in reader parses the JUnit XML instead of an XML library.
 - The JSON schemas for a position, a collection and a problem response are stored once as collection variables and validated with `pm.response.to.have.jsonSchema`.
 - Response-time and content-type checks run for every request from a collection-level test script.
 - Auth is defined once at collection level (`apikey` → `X-Api-Key: {{apiKey}}`) and overridden only in the auth tests.
 
 ### 6. Secrets and configuration
 - `baseUrl`, `apiKey` and the DB connection are always injected from environment variables. The committed environment file has an empty `apiKey`.
-- The HTML report excludes the `X-Api-Key` header and the `apiKey` variable.
+- The HTML report is built only from the JUnit files, which contain test names, results and errors, but no headers or variables.
 - I did not add Newman's JSON reporter, because its export includes environment values.
 - In Azure DevOps the values are secret pipeline variables. They are mapped into each step through `env:`, which secrets require.
 
@@ -135,7 +135,7 @@ I reviewed every file and ran the suite locally against SQL Server in Docker. Du
 
 - **OData routing:** convention routing did not map the lower-case `positions` entity set, so `GET /positions` returned 405. It was fixed with an explicit attribute route.
 - **Error leakage:** OData's default 400 response includes a server stack trace. It was replaced with problem details through a custom `[EnableQuery]` subclass.
-- **Secret leakage in reports:** the Newman JSON reporter would have written the API key to the pipeline artifacts. It was removed, and the HTML report excludes the header.
+- **Secret leakage in reports:** the Newman JSON reporter would have written the API key to the pipeline artifacts. It was removed, and the HTML report is built from JUnit only.
 - **Test bugs:** a quoting bug in a generated assertion, and floating-point arithmetic in test payloads (`-25.7479 - 0.01`). Both were caught on the first run and fixed.
 - **`.env` quoting:** connection strings contain `;` and must be quoted to be shell-safe.
 
