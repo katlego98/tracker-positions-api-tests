@@ -8,8 +8,7 @@ const xmlEscape = (value) => String(value).replace(/[<>&'"]/g, (c) => ({ '<': '&
 
 function writeIterationJunit(summary, file) {
   const scriptErrors = summary.run.failures.filter((f) => f.error && f.error.name !== 'AssertionError');
-  // pm.sendRequest calls add the same execution object again, so de-duplicate.
-  const suites = [...new Set(summary.run.executions)].map((execution) => {
+  const suites = summary.run.executions.map((execution) => {
     const iteration = execution.cursor.iteration;
     const assertions = execution.assertions || [];
     const label = assertions.map((a) => /^\[(.+?)\] /.exec(a.assertion)).find(Boolean);

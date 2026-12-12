@@ -13,7 +13,7 @@ and trade-offs are in [SOLUTION.md](SOLUTION.md).
 
 | Path | Purpose |
 |---|---|
-| `postman/TrackerPositions.postman_collection.json` | The test suite: 72 requests in 13 folders, including one data-driven request |
+| `postman/TrackerPositions.postman_collection.json` | The test suite: 74 requests in 13 folders, including a data-driven folder |
 | `postman/data/position-boundaries.csv` | Boundary cases for `POST /positions` (one row per case, run with Newman `-d`) |
 | `postman/local.postman_environment.json` | Environment template (`baseUrl`, `apiKey`, `runId`) with no secrets |
 | `db/schema.sql` | Idempotent schema (`Devices`, `Positions`) |
@@ -127,7 +127,7 @@ same rows for assertions. Update both together. Tests derive expected ids, order
 |---|---|
 | `case` | Name shown in front of every assertion, e.g. `[latitude above 90] Status code is 400` |
 | `id`, `deviceId`, `occurredAt`, `latitude`, `longitude`, `speedKph`, `headingDeg` | Blank = a default valid value; `<omit>` = leave the field out; `<null>`, `<true>`, `<empty>` = `null`, `true`, `""`. Unquoted numbers are sent as numbers, quoted values (`"-33.9"`) as strings. `{{runId}}` is resolved. |
-| `expectedStatus` | `201`: the response echoes the input and a follow-up GET returns the same position. `400`: validation problem, and nothing was stored. |
+| `expectedStatus` | `201`: the response echoes the input and the GET that follows returns the same position. `400`: validation problem, and the GET returns 404. |
 | `errorFields` | Space-separated fields that must appear in `errors` (for `400`) |
 
 **Adding a request.** Put it in the matching folder and keep the ordering rules:

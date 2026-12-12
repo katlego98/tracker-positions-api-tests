@@ -50,10 +50,6 @@
           "helpers = (pm, { prefix = '' } = {}) => {",
           "    // prefix labels every assertion, e.g. with the CSV case name in data-driven runs.",
           "    const test = (name, fn) => pm.test(prefix + name, fn);",
-          "    const fetchPosition = (id, callback) => pm.sendRequest({",
-          "        url: pm.variables.replaceIn('{{baseUrl}}') + '/positions/' + encodeURIComponent(id),",
-          "        header: { 'X-Api-Key': pm.variables.get('apiKey') },",
-          "    }, (err, res) => (err ? test('GET /positions/' + id + ' succeeds', () => { throw err; }) : callback(res)));",
           "",
           "    const seed = {",
           "        positions: JSON.parse(pm.collectionVariables.get('seedPositions')),",
@@ -141,15 +137,6 @@
           "            pm.expect(body.headingDeg, 'headingDeg').to.eql(sent.headingDeg ?? null);",
           "            pm.expect(Date.parse(body.occurredAt), 'occurredAt instant').to.eql(Date.parse(sent.occurredAt));",
           "        }),",
-          "        // Follow-up GET /positions/{id}: the stored position equals the response, or nothing was stored.",
-          "        storedAsResponse() {",
-          "            const created = pm.response.json();",
-          "            fetchPosition(created.id, (res) => test('GET returns the stored position', () => {",
-          "                pm.expect(res.code).to.eql(200);",
-          "                pm.expect(res.json()).to.eql(created);",
-          "            }));",
-          "        },",
-          "        notStored: (id) => fetchPosition(id, (res) => test('Position was not stored', () => pm.expect(res.code).to.eql(404))),",
           "        location: () => test('Location header points to the new resource', () => {",
           "            pm.expect(pm.response.headers.get('Location')).to.eql('/positions/' + encodeURIComponent(pm.response.json().id));",
           "        }),",
@@ -793,8 +780,36 @@
                 "type": "text/javascript",
                 "exec": [
                   "const { check, seed, store, testIds } = helpers(pm);",
-                  "check.problem(415);",
-                  "check.notStored(pm.variables.replaceIn('T-{{runId}}-neg-16'));"
+                  "check.problem(415);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Request with the wrong content type was not persisted",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions/T-{{runId}}-neg-16",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "T-{{runId}}-neg-16"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const { check, seed, store, testIds } = helpers(pm);",
+                  "check.problem(404);"
                 ]
               }
             }
@@ -871,7 +886,7 @@
     },
     {
       "name": "03b POST /positions - boundaries (CSV data-driven)",
-      "description": "One request, one iteration per row of postman/data/position-boundaries.csv (Newman -d / Collection Runner data file). Run this folder on its own with the CSV; without a data row the request is skipped.\n\nCells: blank = default valid value, <omit> = leave the field out, <null> / <true> / <empty> = null / true / empty string. Unquoted numbers are sent as numbers, quoted values as strings.\nexpectedStatus 201: the response echoes the input and a follow-up GET returns the same position. expectedStatus 400: errorFields (space-separated) have validation errors and nothing was stored.",
+      "description": "Each row of postman/data/position-boundaries.csv is one iteration: POST the row, then GET the same id (Newman -d / Collection Runner data file). Run this folder on its own with the CSV; without a data row both requests are skipped.\n\nCells: blank = default valid value, <omit> = leave the field out, <null> / <true> / <empty> = null / true / empty string. Unquoted numbers are sent as numbers, quoted values as strings.\nexpectedStatus 201: the response echoes the input and the GET returns the same position. expectedStatus 400: errorFields (space-separated) have validation errors and the GET returns 404.",
       "item": [
         {
           "name": "POST position from CSV row",
@@ -908,6 +923,7 @@
                   "    console.log('No CSV row: run this folder with postman/data/position-boundaries.csv as the data file.');",
                   "    pm.execution.skipRequest();",
                   "} else {",
+                  "    pm.collectionVariables.unset('boundaryResult');",
                   "    const defaults = {",
                   "        id: 'T-{{runId}}-dd-' + pm.info.iteration,",
                   "        deviceId: 'D-T-{{runId}}-DD',",
@@ -936,17 +952,68 @@
                 "type": "text/javascript",
                 "exec": [
                   "const row = pm.iterationData.toObject();",
-                  "const { check } = helpers(pm, { prefix: '[' + row.case + '] ' });",
+                  "const { check, store } = helpers(pm, { prefix: '[' + row.case + '] ' });",
                   "const sent = check.sentBody();",
+                  "const id = typeof sent.id === 'string' ? sent.id : '';",
                   "if (Number(row.expectedStatus) === 201) {",
                   "    check.status(201);",
                   "    check.schema('position');",
                   "    check.echoesRequest();",
-                  "    check.storedAsResponse();",
+                  "    store.set('boundaryResult', { id, stored: pm.response.json() });",
                   "} else {",
                   "    const fields = String(row.errorFields || '').split(' ').filter(Boolean);",
                   "    if (fields.length) check.validation(...fields); else check.problem(Number(row.expectedStatus));",
-                  "    if (typeof sent.id === 'string' && sent.id) check.notStored(sent.id);",
+                  "    store.set('boundaryResult', { id, stored: null });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET the position from the CSV row",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/positions/{{boundaryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "positions",
+                "{{boundaryId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Reads back the id the POST used; skipped when there is no CSV row or the row sent no usable id.",
+                  "const result = JSON.parse(pm.collectionVariables.get('boundaryResult') || '{}');",
+                  "if (!pm.iterationData.has('case') || !result.id) {",
+                  "    pm.execution.skipRequest();",
+                  "} else {",
+                  "    pm.variables.set('boundaryId', encodeURIComponent(result.id));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const { check, store } = helpers(pm, { prefix: '[' + pm.iterationData.get('case') + '] ' });",
+                  "const { stored } = store.get('boundaryResult');",
+                  "if (stored) {",
+                  "    check.status(200);",
+                  "    check.equals('GET returns the stored position', stored);",
+                  "} else {",
+                  "    check.problem(404);",
                   "}"
                 ]
               }
