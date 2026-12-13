@@ -198,6 +198,7 @@ same rows for assertions. Update both together. Tests derive expected ids, order
 6. Publishes `junit*.xml` with `PublishTestResults@2`, and the HTML report and API log as a pipeline artifact.
 
 Steps 5 and 6 fail the pipeline when any test fails.
+This repository is hosted on GitHub, so the YAML `pr:` trigger runs PR validation. If the repo is moved to Azure Repos Git, configure a build-validation branch policy for `main`; Azure Repos does not use this YAML `pr:` trigger for PR validation.
 
 **Setup:** create a pipeline from this repo, then add these secret variables:
 `API_KEY` and `MSSQL_SA_PASSWORD`. To test an already deployed environment, also set `BASE_URL` and `DB_CONNECTION`,

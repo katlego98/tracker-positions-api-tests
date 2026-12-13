@@ -112,13 +112,18 @@ jobs:
           DB_CONNECTION: $(TEST_DB_CONNECTION)
           TEST_RUN_ID: b$(Build.BuildId)
 
+      - bash: mkdir -p "$(REPORTS_DIR)"
+        displayName: Ensure report directory exists
+        condition: always()
+
       - task: PublishTestResults@2
         displayName: Publish JUnit results
-        condition: succeededOrFailed()
+        condition: always()
         inputs:
           testResultsFormat: JUnit
           testResultsFiles: $(REPORTS_DIR)/junit*.xml
           testRunTitle: Tracker Positions API - Newman
+          failTaskOnMissingResultsFile: false
           failTaskOnFailedTests: true
 
       - task: PublishPipelineArtifact@1
