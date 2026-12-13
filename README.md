@@ -24,6 +24,7 @@ and trade-offs are in [SOLUTION.md](SOLUTION.md).
 | `scripts/db.js` | Runs the SQL scripts (`npm run db:schema / db:seed / db:cleanup`) |
 | `api/Tracker.Positions.Api` | The API under test (.NET 8, EF Core, ASP.NET Core OData) |
 | `azure-pipelines.yml` | Azure DevOps pipeline (Microsoft-hosted `ubuntu-latest`) |
+| `.github/workflows/api-tests.yml` | GitHub Actions copy of the Azure pipeline (same steps, GitHub-hosted Ubuntu) |
 | `docker-compose.yml` | Local SQL Server 2022 |
 
 ## Prerequisites
@@ -206,3 +207,16 @@ then queue the pipeline with **startLocalEnvironment** unchecked.
 
 > New Azure DevOps organisations must request the free Microsoft-hosted parallel job grant
 > (https://aka.ms/azpipelines-parallelism-request) before pipelines can run.
+
+### GitHub Actions copy
+
+`.github/workflows/api-tests.yml` runs the same steps on a GitHub-hosted `ubuntu-latest` runner, on every push and
+pull request to `main` and on demand (**Actions → API tests → Run workflow**). Use it to check the pipeline steps
+without an Azure DevOps organisation.
+
+- **No secrets needed:** SQL Server and the API only exist inside the job, so the job generates a throwaway API key
+  and SA password. To use your own, add `API_KEY` and `MSSQL_SA_PASSWORD` as repository secrets.
+- **Results:** the run's summary page shows a "Newman JUnit results" table and an annotation for each failed test from `junit*.xml`.
+  The HTML reports and the API log are uploaded as the `api-test-reports-<attempt>` artifact.
+- Differences from Azure: `actions/setup-*` replace `NodeTool`/`UseDotNet`, `mikepenz/action-junit-report`
+  replaces `PublishTestResults@2`, and there is no option to test a deployed environment.

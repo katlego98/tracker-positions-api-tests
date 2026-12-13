@@ -123,20 +123,34 @@ The suite has 13 folders that run in order. Folder 03b runs separately, once per
 
 ## Use of AI
 
-<!-- Personalise this section before submitting: describe your own review in your words. -->
+I used an AI (Devin, by Cognition) as a pair programmer for the test automation framework. I agreed the plan with it first:
+the tech stack given, the test structure and the data-isolation strategy. Then I reviewed every change and ran the suite locally
+against SQL Server in Docker.
 
-I used AI (Devin, by Cognition) as a pair programmer to scaffold the API, the SQL scripts, the runner, the
-collection and the pipeline, based on a plan I agreed with it first: tech stack, test structure and the data-isolation strategy.
+No API was provided, so I also used it to scaffold the small .NET API the suite runs against. That API is only the test
+target; the deliverable is the framework below.
 
-I reviewed every file and ran the suite locally against SQL Server in Docker. During the session, issues were found and corrected:
+**Where AI helped on the framework:**
+- **Collection design:** folders per endpoint and concern, shared helpers (`helpers(pm)`) instead of copied scripts, and
+  expected values derived from the seed data rather than hard-coded.
+- **Data-driven boundaries:** moving the handwritten boundary requests to a JSON data file (52 cases) run with Newman `-d`,
+  first as CSV, then as JSON so that `null`, booleans and omitted fields keep their real types.
+- **Runner and pipeline:** the Node runner (seed, Newman passes, cleanup in `finally`), the Azure DevOps YAML, and a
+  GitHub Actions copy to prove the same steps pass on a hosted Ubuntu agent.
 
-- **OData routing:** convention routing did not map the lower-case `positions` entity set, so `GET /positions` returned 405. It was fixed with an explicit attribute route.
-- **Error leakage:** OData's default 400 response includes a server stack trace. It was replaced with problem details through a custom `[EnableQuery]` subclass.
-- **Secret leakage in reports:** the Newman JSON reporter would have written the API key to the pipeline artifacts. It was removed, and the HTML report excludes the header.
-- **Test bugs:** a quoting bug in a generated assertion, and floating-point arithmetic in test payloads (`-25.7479 - 0.01`). Both were caught on the first run and fixed.
-- **`.env` quoting:** connection strings contain `;` and must be quoted to be shell-safe.
+**Issues found and fixed during review:**
+- **Newman's JUnit reporter keeps only the last iteration** of a data-driven run, so failing boundary cases would have
+  been missing from the CI results. A small writer (`scripts/junit-iterations.js`) now writes one result per case.
+- **False passes:** a conversion bug broke the run-ID placeholder in two boundary cases, which then passed for the wrong
+  reason. I only caught it by checking that each test fails for the reason it claims.
+- **Run IDs in manual runs:** an empty `runId` in the Postman environment overrode the generated one, so re-runs collided
+  with 409.
+- **Cleanup guarantees:** a failure while writing the boundary JUnit file skipped cleanup; teardown now always runs.
+- **Secrets:** the Newman JSON reporter would have written the API key to the artifacts, and an example command put the
+  key in shell history. Both were removed, and the HTML report excludes the header.
+- **Test bugs:** a quoting bug in a generated assertion and floating-point arithmetic in payloads (`-25.7479 - 0.01`).
 
 **Rejected suggestions and alternatives:**
-- A hand-written OData parser: it would add more code to maintain and diverge from what .NET services use.
-- A Postman mock server as the target: it cannot test OData behaviour.
-- Running SQL via `sqlcmd` in pipeline steps only: it is not cross-platform and teardown is not guaranteed on failure.
+- A Postman mock server as the target: it cannot test OData behaviour or persistence.
+- Running SQL via `sqlcmd` in pipeline steps only: not cross-platform, and teardown is not guaranteed on failure.
+- A custom JUnit-based HTML report replacing htmlextra: it worked, but it was more code than the assignment needs.
